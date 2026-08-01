@@ -1,0 +1,19 @@
+# Development environment defaults.
+#
+# Safe to commit: no secrets belong in this file. The database password is
+# intentionally absent here and must come from `.env` (gitignored) or a real
+# environment variable — see soccer_quant/config/settings.py precedence
+# rules and .env.example for the variable name.
+
+logging:
+  level: DEBUG
+  format: console
+
+database:
+  host: localhost
+  port: 5432
+  name: soccer_quant_dev
+  user: soccer_quant
+
+storage:
+  data_root: ./data

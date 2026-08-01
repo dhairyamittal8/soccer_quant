@@ -1,0 +1,17 @@
+# Test environment defaults, used by the pytest suite and CI.
+#
+# Points at a separate database name and data root from dev/prod so that
+# running tests can never collide with or overwrite development data.
+
+logging:
+  level: WARNING
+  format: console
+
+database:
+  host: localhost
+  port: 5432
+  name: soccer_quant_test
+  user: soccer_quant
+
+storage:
+  data_root: ./data/test

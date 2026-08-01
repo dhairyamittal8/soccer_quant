@@ -1,0 +1,21 @@
+# Production environment defaults.
+#
+# As with dev.yaml, no secrets belong here. Unlike dev, `database.host` is
+# also expected to be overridden per real deployment (via
+# SOCCER_QUANT_DATABASE__HOST) rather than trusted from this file, since a
+# committed hostname for infrastructure that doesn't exist yet at Milestone
+# 1 would be a placeholder masquerading as configuration — the values below
+# are safe fallbacks, not real endpoints.
+
+logging:
+  level: INFO
+  format: json
+
+database:
+  host: localhost
+  port: 5432
+  name: soccer_quant
+  user: soccer_quant
+
+storage:
+  data_root: /var/lib/soccer_quant/data
