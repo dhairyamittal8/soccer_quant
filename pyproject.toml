@@ -1,0 +1,140 @@
+[project]
+name = "soccer-quant"
+version = "0.1.0"
+description = "Quantitative research and pricing platform for soccer betting markets."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+authors = [{ name = "rohil", email = "rohil@ercindia.com" }]
+
+# Kept intentionally minimal in Milestone 1: only what config/ and logging/
+# actually import. Every later milestone adds its own dependencies (duckdb,
+# pyarrow, psycopg, lightgbm, pymc, ...) when the code that needs them
+# lands, not speculatively ahead of it — see docs/ARCHITECTURE.md §8.2 on
+# avoiding work against APIs/libraries we haven't yet validated a real need
+# for.
+dependencies = [
+  "pydantic>=2.9,<3",
+  "pydantic-settings[yaml]>=2.6,<3",
+  "structlog>=24.4,<25",
+]
+
+[dependency-groups]
+dev = [
+  "ruff>=0.7,<1",
+  "black>=24.10,<25",
+  "mypy>=1.13,<2",
+  "pytest>=8.3,<9",
+  "pytest-cov>=6.0,<7",
+  "pre-commit>=4.0,<5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/soccer_quant"]
+
+# ---------------------------------------------------------------------------
+# Ruff: linting only. Formatting is Black's job (see [tool.black] below) —
+# running two formatters would fight each other, so ruff's own formatter is
+# never invoked; only `ruff check`.
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "F",   # pyflakes
+  "I",   # isort (import sorting/grouping)
+  "UP",  # pyupgrade (modern syntax, matches requires-python)
+  "B",   # flake8-bugbear (likely-bug patterns)
+  "C4",  # flake8-comprehensions
+  "SIM", # flake8-simplify
+  "A",   # flake8-builtins (catches shadowing stdlib/builtin names)
+  "RUF", # ruff-native rules
+  "PT",  # flake8-pytest-style
+  "ARG", # flake8-unused-arguments
+]
+ignore = [
+  # Black owns formatting decisions (trailing commas, string quoting); these
+  # two rules exist for ruff's own formatter and would otherwise nag about
+  # stylistic choices Black already makes for us.
+  "COM812",
+  "ISC001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# __init__.py files re-export symbols purely for a clean public API; the
+# imports are the point of the file, not unused.
+"__init__.py" = ["F401"]
+# `soccer_quant/logging/` intentionally shares its name with the stdlib
+# `logging` module (see soccer_quant/logging/config.py docstring for why:
+# it wraps and extends stdlib logging rather than replacing it). Python 3's
+# absolute-import-by-default makes this unambiguous at runtime; A005 only
+# flags the naming choice itself.
+"src/soccer_quant/logging/*.py" = ["A005"]
+# Test functions commonly take pytest fixtures they don't reference in the
+# body (e.g. a fixture that only has a side effect); that's expected usage,
+# not dead code.
+"tests/**/*.py" = ["ARG001"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["soccer_quant"]
+
+# ---------------------------------------------------------------------------
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+# ---------------------------------------------------------------------------
+# MyPy: strict mode is the whole point — "fully typed Python" is a project
+# requirement (docs/ARCHITECTURE.md §2), not just an aspiration checked by
+# eye. `strict = true` turns on every check that would otherwise need to be
+# enabled piecemeal (disallow-untyped-defs, no-implicit-optional,
+# warn-return-any, etc.), so the config can't silently drift toward laxer
+# checking over time as new modules are added.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+# Test functions frequently omit a `-> None` return annotation by
+# convention; strict mode's disallow-untyped-defs would otherwise force
+# annotating every single test function for no real benefit, since test
+# functions have no callers to type-check against.
+disallow_untyped_defs = false
+
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "--cov=soccer_quant --cov-report=term-missing --strict-markers --strict-config"
+testpaths = ["tests"]
+# Makes pytest itself put `src/` on sys.path at collection time, rather
+# than relying solely on the editable install. On macOS, `uv sync` marks
+# everything under `.venv` (including its generated editable-install
+# `.pth` file) with the UF_HIDDEN filesystem flag, and CPython 3.12's
+# site.py skips hidden `.pth` files outright — silently breaking the
+# editable import with no error, only on that platform. This setting
+# makes the test suite's ability to import `soccer_quant` not depend on
+# that mechanism working at all.
+pythonpath = ["src"]
+
+[tool.coverage.run]
+source = ["src/soccer_quant"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]

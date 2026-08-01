@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# uv
+# (uv.lock is intentionally NOT ignored — it is what makes dependency
+# resolution reproducible across machines; see docs/ARCHITECTURE.md §2.)
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and local environment overrides
+.env
+
+# Data (bronze/silver/gold Parquet zones) — generated, not source; large,
+# and per docs/ARCHITECTURE.md §5.5 must be reproducible from ingestion
+# pipelines + versioned raw snapshots, not carried in git.
+/data/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
