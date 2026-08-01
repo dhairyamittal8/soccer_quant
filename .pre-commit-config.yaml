@@ -1,0 +1,55 @@
+# Pre-commit hooks.
+#
+# The lint/format/type-check hooks below run via `uv run` against this
+# repo's own lockfile-pinned environment (repo: local) rather than the
+# usual ruff-pre-commit / mirrors-mypy mirrors. Those mirrors install tools
+# into their own isolated environments with independently pinned versions
+# and, for mypy, an independently maintained `additional_dependencies` list
+# for stub packages and plugins (pydantic.mypy here) — that's a second
+# place version drift from pyproject.toml/uv.lock can creep in, and exactly
+# the kind of "it passed pre-commit but failed CI" gap this setup avoids by
+# construction: local hooks and CI both run through `uv run`, so they are
+# always checking with the exact same installed versions.
+#
+# The full test suite is intentionally NOT run here — see the Makefile's
+# `check` target for that. A pre-commit hook slow enough to make commits
+# painful gets skipped or `--no-verify`'d, which defeats the point; pytest
+# belongs in CI and in the checks a developer runs before pushing.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: mixed-line-ending
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (lint, autofix)
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+
+      - id: black
+        name: black (format)
+        entry: uv run black
+        language: system
+        types: [python]
+
+      - id: mypy
+        name: mypy --strict
+        entry: uv run mypy src
+        language: system
+        # mypy needs whole-project context (imports across files) to
+        # type-check correctly; running it per-changed-file breaks that,
+        # so pass_filenames is disabled and it always checks the full
+        # `src` tree instead.
+        pass_filenames: false
+        types: [python]

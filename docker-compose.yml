@@ -1,0 +1,52 @@
+# Local development stack.
+#
+# `app` has no long-running server to launch yet — Milestone 1 ships no
+# pipelines or services (see docs/ROADMAP.md) — so it stays up via a
+# keep-alive command and is driven with `docker compose exec app <cmd>`
+# (e.g. `docker compose exec app make check`). This still exercises the
+# same container image and dependency set a later, real long-running
+# service will use, without inventing a fake command to run in the
+# meantime.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: soccer_quant
+      POSTGRES_PASSWORD: soccer_quant_dev_only
+      POSTGRES_DB: soccer_quant_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soccer_quant"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      target: dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SOCCER_QUANT_ENVIRONMENT: dev
+      SOCCER_QUANT_DATABASE__HOST: postgres
+      SOCCER_QUANT_DATABASE__PASSWORD: soccer_quant_dev_only
+    volumes:
+      # Bind-mount source for live editing without a rebuild; the `.venv`
+      # created inside the image is deliberately NOT overridden by the
+      # mount (it lives outside the mounted paths), so the container keeps
+      # its own installed dependencies rather than picking up (or missing)
+      # whatever venv state happens to exist on the host.
+      - ./src:/app/src
+      - ./tests:/app/tests
+      - ./configs:/app/configs
+      - ./pyproject.toml:/app/pyproject.toml
+      - ./uv.lock:/app/uv.lock
+    command: ["sleep", "infinity"]
+
+volumes:
+  postgres_data:

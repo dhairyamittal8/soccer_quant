@@ -1,0 +1,16 @@
+# Keeps the build context small and, more importantly, keeps the host's
+# own .venv (macOS/arm64 binaries, host-absolute paths in its editable
+# install) out of the image entirely — without this, `COPY . .` would ship
+# a broken virtual environment into the container that `uv sync` then has
+# to detect and discard, wasting build time and bloating image layers.
+.venv/
+.git/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+data/
+.env
