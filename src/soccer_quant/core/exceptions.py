@@ -18,8 +18,19 @@ ingestion boundary. Those are not exceptional — a provider serving a
 malformed row is an expected, recurring, countable event, and the system's
 response is to quarantine the record and carry on, not to unwind the stack.
 They are modelled as values in `soccer_quant.data.validation`, per
-docs/ARCHITECTURE.md §5.3.1. `SchemaError` below covers only the case where
-the *definition* is wrong, which is a programming error.
+docs/ARCHITECTURE.md §5.3.1.
+
+Every class below has an identified raiser, in this module or documented on
+the Protocol it belongs to (see `data/providers/ports.py` and
+`data/storage/ports.py`) — even where the concrete implementation that will
+actually raise it does not exist yet. A class with no plausible raiser is not
+kept "for completeness": an earlier version of this module had a `SchemaError`
+for malformed *entity definitions* (e.g. a `natural_key()` referencing a field
+that does not exist), removed on review because that failure is already a
+plain `AttributeError`, surfacing immediately in the first test written
+against the broken entity — there was no code path that could construct the
+richer error the class promised, and keeping it would have meant carrying an
+untested, unreachable branch of the hierarchy.
 """
 
 from __future__ import annotations
@@ -46,16 +57,6 @@ class DomainError(SoccerQuantError):
     raised when *our own* code attempts something the domain forbids — for
     example, pairing an Over/Under selection with a Both Teams To Score
     market. That is a bug in the caller, not bad data from a vendor.
-    """
-
-
-class SchemaError(SoccerQuantError):
-    """A canonical schema definition is itself wrong or used incorrectly.
-
-    Not raised for invalid *data* (see the module docstring) — only for
-    invalid *definitions*, e.g. an entity declaring a natural key whose
-    fields it does not have. That is a programming error, discoverable in
-    tests, and should fail loudly.
     """
 
 

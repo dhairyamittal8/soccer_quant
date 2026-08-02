@@ -23,7 +23,6 @@ from soccer_quant.core.exceptions import (
     ProviderUnavailableError,
     RateLimitError,
     RecordNotFoundError,
-    SchemaError,
     SoccerQuantError,
     StorageError,
 )
@@ -60,7 +59,6 @@ __all__ = [
     "ProviderUnavailableError",
     "RateLimitError",
     "RecordNotFoundError",
-    "SchemaError",
     "Score",
     "SoccerQuantError",
     "StorageError",

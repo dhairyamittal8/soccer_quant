@@ -22,7 +22,6 @@ from soccer_quant.core.exceptions import (
     ProviderUnavailableError,
     RateLimitError,
     RecordNotFoundError,
-    SchemaError,
     SoccerQuantError,
     StorageError,
 )
@@ -41,7 +40,6 @@ _STORAGE_ERRORS = [RecordNotFoundError, ImmutabilityError, DatasetVersionError]
     [
         ConfigurationError,
         DomainError,
-        SchemaError,
         ProviderError,
         StorageError,
         *_PROVIDER_ERRORS,
