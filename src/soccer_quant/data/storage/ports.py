@@ -103,22 +103,34 @@ class RecordRepository[RecordT: CanonicalRecord](Protocol):
     """
 
     def add_all(self, records: Iterable[RecordT]) -> int:
-        """Store records, ignoring exact repeats.
+        """Store records, ignoring re-fetches of unchanged facts.
 
         Returns:
             How many records were newly stored.
 
         Raises:
-            ImmutabilityError: If a record differs from one already stored
+            ImmutabilityError: If a record is not content-equal
+                (`CanonicalRecord.content_equals`) to one already stored
                 under the same canonical ID *and* `record_version`.
 
-        The distinction is the whole contract. Re-ingesting an identical fact
-        is expected — deterministic IDs exist to make it a no-op — so it is
-        silently absorbed. But two *different* records claiming one identity
-        at one version is corruption, not duplication: one of them is wrong,
-        and quietly keeping either would propagate the wrong one into every
-        join downstream. A genuine correction is a *new* `record_version`,
-        which is stored alongside rather than replacing its predecessor.
+        The distinction is the whole contract, and it is deliberately a
+        content comparison, not a structural one. Re-ingesting an identical
+        *fact* is expected — deterministic IDs exist to make it a no-op —
+        and is silently absorbed even when its provenance envelope
+        (`sources[].retrieved_at`, `ingested_at`) differs from what is
+        already stored, since that is exactly what a routine re-fetch of an
+        unchanged row looks like for a `FULL_SNAPSHOT` provider republishing
+        its whole dataset on every run. Comparing every field, including
+        that envelope, would treat every such re-fetch as a conflict and
+        make idempotent re-ingestion impossible for the provider shape the
+        system is explicitly designed around (`DATA_LAYER_DESIGN.md` §8).
+
+        A genuine *content* conflict is different: two records claiming one
+        identity at one version with substantively different values is
+        corruption, not duplication — one of them is wrong, and quietly
+        keeping either would propagate the wrong one into every join
+        downstream. A real correction is a *new* `record_version`, stored
+        alongside rather than replacing its predecessor.
         """
 
     def get(self, canonical_id: CanonicalId, *, known_at: datetime | None = None) -> RecordT | None:

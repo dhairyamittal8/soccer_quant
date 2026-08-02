@@ -152,6 +152,29 @@ class CanonicalRecord(BaseModel, ABC):
         migration, not a refactor.
         """
 
+    def content_equals(self, other: CanonicalRecord) -> bool:
+        """Whether two records describe the same fact, ignoring provenance.
+
+        `sources[].retrieved_at` and `ingested_at` legitimately differ on
+        every re-fetch, even when nothing about the fact itself changed —
+        the normal shape of a `FULL_SNAPSHOT` provider re-publishing an
+        unchanged row (`DATA_LAYER_DESIGN.md` §8). Comparing every field, as
+        `==` does, would treat that routine re-fetch as a conflict and
+        defeat the reason canonical IDs are deterministic in the first
+        place: that re-ingesting the same fact is a no-op. This is the
+        equality a write-conflict check should use instead of `==` — see
+        `RecordRepository.add_all` and `validate_records`, both of which use
+        it for exactly that reason.
+
+        A difference in `canonical_id` is checked first and short-circuits
+        the rest: two records that do not even claim to be the same entity
+        are never content-equal, regardless of what else matches.
+        """
+        if self.canonical_id != other.canonical_id:
+            return False
+        excluded = {"ingested_at", "sources"}
+        return self.model_dump(exclude=excluded) == other.model_dump(exclude=excluded)
+
     @model_validator(mode="after")
     def _verify_canonical_id(self) -> Self:
         """Derive the identifier, or verify a supplied one against the data.

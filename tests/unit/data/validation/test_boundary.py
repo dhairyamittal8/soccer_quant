@@ -232,6 +232,30 @@ class TestDuplicateDetection:
         assert len(outcome.accepted) == 1
         assert outcome.quarantined == ()
 
+    def test_a_repeat_with_different_provenance_but_the_same_fact_is_absorbed(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        # A row appearing twice in one payload with an identical fact but a
+        # different per-row fetch timestamp is not the provider contradicting
+        # itself -- it is the same shape of routine re-observation
+        # RecordRepository.add_all absorbs across batches, just within one.
+        # Comparing every field, including provenance, would misclassify it
+        # as DUPLICATE_IN_BATCH.
+        later = SourceRef(
+            provider_id=source.provider_id,
+            provider_native_id=source.provider_native_id,
+            retrieved_at=ingested_at + timedelta(days=1),
+        )
+        outcome = validate(
+            [
+                candidate(source, ingested_at, value=1800.0),
+                candidate(later, ingested_at + timedelta(days=1), value=1800.0),
+            ]
+        )
+
+        assert len(outcome.accepted) == 1
+        assert outcome.quarantined == ()
+
     def test_a_contradictory_duplicate_is_quarantined(
         self, source: SourceRef, ingested_at: datetime
     ) -> None:

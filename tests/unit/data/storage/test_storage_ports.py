@@ -92,7 +92,7 @@ class InMemoryRecordRepository[RecordT: CanonicalRecord]:
             key = (record.canonical_id, record.record_version)
             existing = self._records.get(key)
             if existing is not None:
-                if existing != record:
+                if not existing.content_equals(record):
                     raise ImmutabilityError(
                         f"{record.canonical_id} v{record.record_version} is already "
                         "stored with different contents; a correction must be a new "
@@ -308,6 +308,28 @@ class TestRecordRepositoryWrites:
 
         assert repo.add_all([record]) == 1
         assert repo.add_all([record]) == 0
+
+    def test_a_refetch_with_new_provenance_but_unchanged_content_is_absorbed(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        # The routine case, not the edge case: a FULL_SNAPSHOT provider
+        # (DATA_LAYER_DESIGN.md §8) republishes its whole dataset on every
+        # run, so every unchanged row is re-fetched with a fresh
+        # `retrieved_at` and a fresh `ingested_at` even though nothing about
+        # the fact changed. Comparing every field, including that
+        # provenance, would treat this as a conflict on every single row of
+        # every single re-fetch -- the opposite of "silently absorbed".
+        repo = InMemoryRecordRepository[Rating]()
+        first_fetch = SourceRef(
+            provider_id="football_data_co_uk", provider_native_id="X", retrieved_at=ingested_at
+        )
+        next_day = ingested_at + timedelta(days=1)
+        second_fetch = SourceRef(
+            provider_id="football_data_co_uk", provider_native_id="X", retrieved_at=next_day
+        )
+
+        assert repo.add_all([rating(first_fetch, ingested_at, value=1800.0)]) == 1
+        assert repo.add_all([rating(second_fetch, next_day, value=1800.0)]) == 0
 
     def test_conflicting_contents_at_one_version_are_rejected(
         self, source: SourceRef, ingested_at: datetime

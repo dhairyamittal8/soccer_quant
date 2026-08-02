@@ -116,6 +116,51 @@ class TestCanonicalIdDerivation:
         assert first.canonical_id == later.canonical_id
 
 
+class TestContentEquals:
+    """Independent review finding: write-conflict checks must not compare
+    provenance. `sources[].retrieved_at` and `ingested_at` legitimately
+    differ on every re-fetch of unchanged data, and `RecordRepository.add_all`
+    / `validate_records` both rely on `content_equals` rather than `==` to
+    avoid treating a routine re-fetch as a conflict.
+    """
+
+    def test_records_differing_only_in_provenance_are_content_equal(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        refetched_source = SourceRef(
+            provider_id=source.provider_id,
+            provider_native_id=source.provider_native_id,
+            retrieved_at=ingested_at + timedelta(days=1),
+        )
+        original = _Thing(name="Arsenal", ingested_at=ingested_at, sources=(source,))
+        refetched = _Thing(
+            name="Arsenal",
+            ingested_at=ingested_at + timedelta(days=1),
+            sources=(refetched_source,),
+        )
+
+        # Full equality correctly sees these as different objects...
+        assert original != refetched
+        # ...but they describe the same fact, which is the comparison a
+        # write-conflict check must actually make.
+        assert original.content_equals(refetched)
+
+    def test_records_differing_in_substance_are_not_content_equal(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        original = _Thing(name="Arsenal", ingested_at=ingested_at, sources=(source,))
+        different_entity = _Thing(name="Chelsea", ingested_at=ingested_at, sources=(source,))
+
+        assert not original.content_equals(different_entity)
+
+    def test_a_record_is_content_equal_to_itself(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        record = _Thing(name="Arsenal", ingested_at=ingested_at, sources=(source,))
+
+        assert record.content_equals(record)
+
+
 class TestEnvelopeInvariants:
     def test_a_record_must_declare_at_least_one_source(self, ingested_at: datetime) -> None:
         # A record with no provenance cannot be audited, reconciled, or

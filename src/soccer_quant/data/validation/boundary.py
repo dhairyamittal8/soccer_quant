@@ -193,12 +193,15 @@ def validate_records[
         Both the accepted records and the quarantined failures.
 
     Duplicates within the batch are detected here rather than left to the
-    repository. Two candidates deriving the same canonical ID with different
-    contents means the provider contradicted itself inside one payload; the
-    first is kept and later ones are quarantined, so the conflict is visible
-    and attributed instead of surfacing later as a write conflict with no
-    provider context. An *identical* repeat is not a conflict and is absorbed,
-    matching the repository's own write contract.
+    repository. Two candidates deriving the same canonical ID with
+    substantively different contents means the provider contradicted itself
+    inside one payload; the first is kept and later ones are quarantined, so
+    the conflict is visible and attributed instead of surfacing later as a
+    write conflict with no provider context. A repeat that agrees on
+    everything but its provenance (`CanonicalRecord.content_equals`) is not a
+    conflict and is absorbed, matching the repository's own write contract —
+    a row appearing twice with an identical fact but a different per-row
+    fetch timestamp is not the provider contradicting itself.
     """
     accepted: list[RecordT] = []
     quarantined: list[QuarantinedRecord] = []
@@ -226,7 +229,7 @@ def validate_records[
 
         previous = seen.get(record.canonical_id)
         if previous is not None:
-            if previous != record:
+            if not previous.content_equals(record):
                 reject(
                     candidate,
                     QuarantineReason.DUPLICATE_IN_BATCH,
