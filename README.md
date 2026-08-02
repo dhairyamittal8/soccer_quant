@@ -19,10 +19,9 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestone 1 (project scaffolding) is complete. Milestone 2 (core domain
-types and canonical schemas) is in progress — vocabulary and interfaces
-only. No data ingestion, models, pricing, or risk logic exists yet by
-design; see the roadmap.
+Milestones 1 (project scaffolding) and 2 (core domain types and canonical
+schemas — vocabulary and interfaces only) are complete. No data ingestion,
+models, pricing, or risk logic exists yet by design; see the roadmap.
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the

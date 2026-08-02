@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v2 — Milestone 1 complete, Milestone 2 in progress
+Status: v3 — Milestone 1 complete, Milestone 2 complete, Milestone 3 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -31,7 +31,7 @@ skeleton matching `ARCHITECTURE.md` §4.
 
 Delivered. No data, no models, no I/O logic — by design.
 
-### M2 — Core Domain Types & Canonical Schemas *(current)*
+### M2 — Core Domain Types & Canonical Schemas *(complete)*
 
 The system's vocabulary. Nothing in this milestone performs I/O, calls a
 network, fits a model, or computes a feature.
@@ -59,6 +59,13 @@ Scope:
 
 Explicitly out of scope: external APIs, betting models, ML, feature
 engineering, and any concrete storage backend.
+
+Delivered as seven commits (six components plus the architecture-decision
+groundwork), then passed an independent principal-engineer review before
+merge: two real defects fixed (an identifier-derivation bug and a false
+write-conflict on routine re-fetch — see the merge commit for detail),
+plus three smaller API/hygiene gaps closed. `make check` clean; 100%
+coverage on every module this milestone touches.
 
 ### M3 — First Real Data Provider & Bronze→Silver Ingestion
 
