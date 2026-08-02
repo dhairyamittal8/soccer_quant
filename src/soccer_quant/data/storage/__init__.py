@@ -1,12 +1,23 @@
-"""Repository implementations over Parquet, DuckDB, and PostgreSQL, plus the
-storage-backend interface that keeps local-filesystem and future
-object-store backends interchangeable. See docs/ARCHITECTURE.md §5.5.
+"""Storage ports, and the repository implementations that satisfy them.
 
-Intentionally empty in Milestone 1 (scaffolding only, per the project's
-incremental-delivery rule in docs/ROADMAP.md) — populated starting in
-Milestone 2.
+Milestone 2 defines the ports only. The DuckDB/Parquet and PostgreSQL backends
+(ADR-0005) land with the milestone that first has real data to persist, so
+that ingestion and the feature store can be written against a stable contract
+before any backend exists. See docs/ARCHITECTURE.md §5.5.
 """
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from soccer_quant.data.storage.ports import (
+    BronzeRepository,
+    DatasetVersion,
+    DatasetVersionRepository,
+    RecordRepository,
+)
+
+__all__ = [
+    "BronzeRepository",
+    "DatasetVersion",
+    "DatasetVersionRepository",
+    "RecordRepository",
+]
