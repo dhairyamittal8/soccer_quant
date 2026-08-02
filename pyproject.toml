@@ -80,8 +80,9 @@ ignore = [
 "src/soccer_quant/logging/*.py" = ["A005"]
 # Test functions commonly take pytest fixtures they don't reference in the
 # body (e.g. a fixture that only has a side effect); that's expected usage,
-# not dead code.
-"tests/**/*.py" = ["ARG001"]
+# not dead code. ARG002 covers the same case for tests written as methods on
+# a grouping class, which is the dominant style in this suite.
+"tests/**/*.py" = ["ARG001", "ARG002"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["soccer_quant"]
@@ -101,7 +102,14 @@ target-version = ["py312"]
 # ---------------------------------------------------------------------------
 [tool.mypy]
 python_version = "3.12"
-mypy_path = "src"
+# The repo root joins `src` on the path, and package bases are made explicit,
+# so that a module's name is derived from its path relative to one of these
+# roots. Without it, the test suite's per-package `conftest.py` files all
+# resolve to the module name `conftest` and mypy refuses to check the tree at
+# all. The alternative — adding `__init__.py` throughout `tests/` — would make
+# the suite an importable package purely to satisfy the type checker.
+mypy_path = "src:."
+explicit_package_bases = true
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]

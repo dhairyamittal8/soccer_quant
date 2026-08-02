@@ -10,12 +10,45 @@ forgets.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+
+def _require_utc(value: datetime) -> datetime:
+    """Reject naive datetimes and normalize aware ones to UTC.
+
+    A naive datetime is rejected rather than assumed to be UTC. Assuming would
+    be convenient and is the standard way this bug enters a system: a provider
+    reports a kickoff in local time, nobody notices, and every point-in-time
+    cutoff for that fixture is off by an hour or more. In a system whose
+    central correctness property is "a feature may only use records ingested
+    before time T" (docs/ARCHITECTURE.md §5.4), a silent timezone assumption is
+    a silent lookahead bug — and lookahead bugs inflate backtest performance
+    without ever failing a test.
+
+    Aware datetimes in other zones are converted rather than rejected, because
+    a provider stating an explicit offset has given us unambiguous information;
+    there is nothing to guess.
+    """
+    if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+        raise ValueError(
+            "naive datetime rejected: supply an explicit timezone. "
+            "An assumed timezone is a silent point-in-time error."
+        )
+    return value.astimezone(UTC)
+
+
+UtcDatetime = Annotated[datetime, AfterValidator(_require_utc)]
+"""A timezone-aware instant, normalized to UTC.
+
+Every datetime crossing into a canonical record uses this. Storing a mix of
+naive and aware values is how comparisons between them start raising
+`TypeError` in one code path and silently comparing wrong in another.
+"""
 
 Confidence = Annotated[float, Field(ge=0.0, le=1.0)]
 """How much the system trusts a record or a resolution, in [0, 1].
