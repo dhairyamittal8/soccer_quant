@@ -19,6 +19,17 @@ from soccer_quant.data.schemas.envelope import (
     SourceRef,
     TemporalRecord,
 )
+from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.schemas.observations import (
+    MarketValue,
+    MatchTeamStats,
+    PlayerMatchStats,
+    TeamRating,
+    TransferEvent,
+    TransferType,
+    WeatherObservation,
+)
+from soccer_quant.data.schemas.odds import OddsQuote, OddsSide
 from soccer_quant.data.schemas.reference import (
     Competition,
     CountryCode,
@@ -32,10 +43,21 @@ __all__ = [
     "CanonicalRecord",
     "Competition",
     "CountryCode",
+    "Fixture",
+    "MarketValue",
+    "MatchResult",
+    "MatchTeamStats",
+    "OddsQuote",
+    "OddsSide",
     "Player",
+    "PlayerMatchStats",
     "Season",
     "SourceRef",
     "Team",
+    "TeamRating",
     "TemporalRecord",
+    "TransferEvent",
+    "TransferType",
     "Venue",
+    "WeatherObservation",
 ]

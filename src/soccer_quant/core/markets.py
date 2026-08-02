@@ -348,9 +348,27 @@ silently mistyped object three layers in.
 
 
 class _RunnerBase(BaseModel):
-    """Shared configuration for every runner."""
+    """Shared configuration and identity derivation for every runner."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    @property
+    def key_parts(self) -> tuple[str, ...]:
+        """A stable textual identity, for use in a canonical natural key.
+
+        An odds quote is identified partly by *what it prices*, so a runner
+        has to contribute to an identifier. Deriving that from the runner's
+        own serialized fields — rather than hand-writing a key per market —
+        means a market that later gains a parameter cannot silently start
+        colliding with itself: the new field joins the key automatically.
+
+        Fields are sorted by name so the ordering does not depend on
+        declaration order, and rendered in JSON mode so a `Decimal` line and a
+        nested `Score` both become stable text rather than a repr that could
+        change between Python versions.
+        """
+        dumped = self.model_dump(mode="json")
+        return tuple(f"{name}={dumped[name]}" for name in sorted(dumped))
 
 
 class MatchWinnerRunner(_RunnerBase):
