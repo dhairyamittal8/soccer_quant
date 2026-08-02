@@ -1,7 +1,7 @@
 # soccer_quant — Implementation Roadmap
 
-Status: Draft v1 — Milestone 1 in progress
-Companion document: `docs/ARCHITECTURE.md`
+Status: v2 — Milestone 1 complete, Milestone 2 in progress
+Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
 
@@ -15,25 +15,50 @@ Companion document: `docs/ARCHITECTURE.md`
    reviewable commits — not one giant commit.
 4. Any deviation from `ARCHITECTURE.md` discovered while implementing a
    milestone is recorded as an ADR before the code merges.
+5. Interfaces may be defined a milestone ahead of their implementation where
+   downstream code needs to be written against a stable contract
+   (`ARCHITECTURE.md` §8.7). Behaviour may not.
 
 ## Milestones
 
-### M1 — Project Scaffolding & Engineering Foundations *(current)*
+### M1 — Project Scaffolding & Engineering Foundations *(complete)*
 
 Repository structure, `pyproject.toml` with locked dependencies, Ruff,
 Black, MyPy (strict), pytest, pre-commit, Docker + docker-compose,
-Makefile, structured logging setup, layered configuration system,
-`.env` management, and the empty-but-typed package skeleton matching
-`ARCHITECTURE.md` §4. No data, no models, no I/O logic — only the
-scaffolding everything else will be built on.
+Makefile, structured logging with run-scoped correlation IDs, layered
+configuration system, `.env` management, and the empty-but-typed package
+skeleton matching `ARCHITECTURE.md` §4.
 
-### M2 — Core Domain Types & Canonical Schemas
+Delivered. No data, no models, no I/O logic — by design.
 
-`core/` shared types, exceptions, and Protocols (`MatchResultsProvider`,
-`OddsProvider`, etc. per ARCHITECTURE.md §5.2). Canonical `pydantic`
-schemas for every entity in §5.3. Storage-layer repository abstractions
-(Parquet/DuckDB/Postgres) implemented and tested against fixture data —
-no real vendor integration yet.
+### M2 — Core Domain Types & Canonical Schemas *(current)*
+
+The system's vocabulary. Nothing in this milestone performs I/O, calls a
+network, fits a model, or computes a feature.
+
+Scope:
+
+- **Domain models** — shared value types, identifiers, and the exception
+  hierarchy in `core/`.
+- **Betting market taxonomy** — all six markets from ADR-0003 modelled so
+  that illegal market/selection combinations cannot be constructed, including
+  the settlement semantics (void, push, half-win) that markets 4–5 require.
+  Vocabulary only; no pricing, no settlement logic.
+- **Canonical schemas** — pydantic definitions for every entity in
+  `ARCHITECTURE.md` §5.3, carrying the bitemporal fields (§5.4) and the
+  provenance envelope, with deterministic canonical IDs.
+- **Provider interfaces** — the `Protocol`s from `ARCHITECTURE.md` §5.2 that
+  vendor adapters will implement. No adapter is written here.
+- **Repository interfaces** — storage-layer `Protocol`s over the medallion
+  zones and the metadata store. No DuckDB, Parquet, or Postgres driver
+  dependency is added; in-memory fakes in the test suite prove the contracts.
+- **Validation layer** — boundary validation producing accepted and
+  quarantined records with reason codes, so invalid vendor data is rejected
+  at the edge rather than silently coerced.
+- **Unit tests** for all of the above.
+
+Explicitly out of scope: external APIs, betting models, ML, feature
+engineering, and any concrete storage backend.
 
 ### M3 — First Real Data Provider & Bronze→Silver Ingestion
 
@@ -41,6 +66,12 @@ Evaluate and select one historical-results provider and one odds
 provider. Implement their adapters against the M2 Protocols. Build the
 bronze (raw, immutable) and silver (curated, validated) ingestion
 pipeline for one competition (Premier League) as the proving ground.
+Introduces the concrete storage backends and the `SecretsProvider`
+environment implementation (ADR-0006), which lands with its first real
+consumer.
+
+Expect the M2 Protocols to be revised here — that is what
+`ARCHITECTURE.md` §8.2 predicts, and a revision is a success, not a defect.
 
 ### M4 — Feature Store (Point-in-Time Correct)
 
@@ -50,19 +81,31 @@ enforcement and its dedicated test suite. Initial feature set: recent
 form, rest days, home/away splits — enough to support the Elo and
 Poisson baselines.
 
-### M5 — Elo Baseline + Backtest Engine v1
+### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1
 
-Elo model implementation. First version of the backtest engine,
-including realistic execution modeling (signal-time odds, not closing
-odds — ARCHITECTURE.md §8.6) and evaluation metrics (Brier score, log
-loss, calibration curves). This is the harness every later model is
-judged against.
+Elo model implementation, plus the first version of the backtest engine.
+
+This is the milestone that introduces `integrations/nautilus/` and therefore
+resolves the open design problem in `ARCHITECTURE.md` §8.10: how a
+fixture-market-selection maps onto Nautilus's instrument model. Also lands
+here: the Gold → Nautilus catalog projection (ADR-0007) and the import-lint
+rule that machine-enforces the boundary (ADR-0002).
+
+Backtests model bets against odds available at **signal time**, not closing
+odds (`ARCHITECTURE.md` §8.6), and report Brier score, log loss, and
+calibration curves. This is the harness every later model is judged against.
+
+Markets: 1X2 only. Over/Under and BTTS arrive with the goals models in M6.
 
 ### M6 — Poisson & Dixon-Coles Models
 
 Independent Poisson baseline, then Dixon-Coles with time-decay
 weighting and the ρ low-score correction, validated against published
 reference parameter estimates (ARCHITECTURE.md §8.5).
+
+These are the first models producing a goal-count/scoreline distribution
+rather than only 1X2 probabilities, which is what unlocks markets 2 and 3
+(Over/Under 2.5, BTTS) in M11.
 
 ### M7 — Extended Data Domains
 
@@ -75,7 +118,8 @@ ingestion, feature-store features added in M4's framework.
 
 Partial pooling across teams/leagues via PyMC, addressing the
 small-sample problem (ARCHITECTURE.md §8.4). Posterior-based
-uncertainty output, required by fractional Kelly sizing in M12.
+uncertainty output, which is what eventually allows M12 to size from the
+posterior rather than from a point estimate (ADR-0004).
 
 ### M9 — LightGBM Model
 
@@ -93,11 +137,24 @@ Implied probability extraction, overround removal (proportional and
 Shin's method), expected value, and Closing Line Value tracking
 (ARCHITECTURE.md §7).
 
-### M12 — Risk Layer
+Market rollout per ADR-0003: **Match Winner (1X2), then Over/Under 2.5, then
+BTTS.** Asian Handicap and Draw No Bet follow once these three are priced and
+calibrated; Correct Score is future work. Settlement semantics (void on Draw
+No Bet, push and half-win/half-lose on Asian Handicap lines) are implemented
+here against the M2 taxonomy.
 
-Kelly and fractional Kelly sizing under model uncertainty, Monte Carlo
-bankroll simulation, risk of ruin, Sharpe, Sortino, maximum drawdown,
-VaR, CVaR.
+### M12 — Risk & Staking Layer
+
+Staking policies behind one interface — full Kelly, 50% Kelly, **25% Kelly
+(default)**, flat staking, and custom (ADR-0004) — with the Kelly fraction as
+configuration rather than code. Monte Carlo bankroll simulation, risk of ruin,
+Sharpe, Sortino, maximum drawdown, VaR, CVaR.
+
+The independent risk gate lands here: staking proposes, risk disposes, and
+risk rules are pure objects over our own types that `integrations/nautilus/`
+wires into the engine's non-bypassable event path (`ARCHITECTURE.md` §3.1).
+Correlation rules must treat multiple markets on the same fixture as
+correlated exposure, not diversification.
 
 ### M13 — Model Registry & Experiment Tracking
 
@@ -108,7 +165,8 @@ ARCHITECTURE.md §8.7 — deferred until there are real models to track.
 
 End-to-end pipeline from live odds ingestion through model inference,
 pricing, and sized (paper) bet recommendation, with full lineage back
-to the model registry.
+to the model registry. Paper and live exchange credentials are separate
+accounts by construction (ADR-0006), not a config flag.
 
 ### M15 — Monitoring, Drift Detection, CI/CD Hardening
 
@@ -117,6 +175,5 @@ production-grade CI/CD (deployment, not just test/lint/build).
 
 ## Explicitly out of scope until their milestone
 
-Per the user's directive: no betting models, data ingestion, or ML
-implementation before their designated milestone. M1 delivers
-scaffolding only.
+No betting models, data ingestion, or ML implementation before their
+designated milestone. M2 delivers vocabulary and interfaces only.

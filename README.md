@@ -14,11 +14,20 @@ and production-quality engineering throughout. See:
   weaknesses.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — the milestone-by-milestone
   implementation plan. Only one milestone is ever in progress at a time.
+- [`docs/adr/`](docs/adr/README.md) — the decisions that shaped the system,
+  the context that forced them, and the costs accepted.
 
 ## Status
 
-Milestone 1 (project scaffolding) is in progress. No data ingestion,
-models, pricing, or risk logic exists yet by design — see the roadmap.
+Milestone 1 (project scaffolding) is complete. Milestone 2 (core domain
+types and canonical schemas) is in progress — vocabulary and interfaces
+only. No data ingestion, models, pricing, or risk logic exists yet by
+design; see the roadmap.
+
+Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
+consumed unmodified and confined behind a single integration package so the
+rest of the platform stays engine-independent
+([ADR-0002](docs/adr/0002-nautilus-integration-boundary.md)).
 
 ## Development setup
 
