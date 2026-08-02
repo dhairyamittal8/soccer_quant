@@ -151,6 +151,21 @@ class RecordRepository[RecordT: CanonicalRecord](Protocol):
         of it is a reasonable question with a reasonable answer.
         """
 
+    def require(self, canonical_id: CanonicalId, *, known_at: datetime | None = None) -> RecordT:
+        """Fetch one record, failing loudly if it does not exist or is not yet known.
+
+        Raises:
+            RecordNotFoundError: If no record exists at `canonical_id`, or
+                none did as of `known_at`.
+
+        The variant for callers that cannot proceed without the record — most
+        importantly, joins that treat a canonical ID as a foreign key. A
+        dangling reference resolved via `get()` and left as `None` becomes a
+        silent null join two steps later; resolved via `require()`, it fails
+        at the point the broken reference was actually found. Mirrors
+        `DatasetVersionRepository.require()`.
+        """
+
     def iter_records(self, *, known_at: datetime | None = None) -> Iterator[RecordT]:
         """Stream every record as known at a point in time.
 

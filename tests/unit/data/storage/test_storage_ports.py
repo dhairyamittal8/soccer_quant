@@ -16,8 +16,17 @@ from typing import ClassVar
 
 import pytest
 
-from soccer_quant.core.exceptions import DatasetVersionError, ImmutabilityError
-from soccer_quant.core.identifiers import CanonicalId, EntityType, NaturalKeyPart
+from soccer_quant.core.exceptions import (
+    DatasetVersionError,
+    ImmutabilityError,
+    RecordNotFoundError,
+)
+from soccer_quant.core.identifiers import (
+    CanonicalId,
+    EntityType,
+    NaturalKeyPart,
+    derive_canonical_id,
+)
 from soccer_quant.data.providers.ports import DatasetType, RawBatch
 from soccer_quant.data.schemas.envelope import CanonicalRecord, SourceRef
 from soccer_quant.data.storage.ports import (
@@ -114,6 +123,12 @@ class InMemoryRecordRepository[RecordT: CanonicalRecord]:
             if record_id == canonical_id and (known_at is None or record.ingested_at <= known_at)
         ]
         return self._newest(versions) if versions else None
+
+    def require(self, canonical_id: CanonicalId, *, known_at: datetime | None = None) -> RecordT:
+        record = self.get(canonical_id, known_at=known_at)
+        if record is None:
+            raise RecordNotFoundError(f"no record known for {canonical_id!r} as of {known_at!r}")
+        return record
 
     def iter_records(self, *, known_at: datetime | None = None) -> Iterator[RecordT]:
         by_id: dict[CanonicalId, list[RecordT]] = {}
@@ -361,6 +376,46 @@ class TestRecordRepositoryWrites:
 
         assert stored is not None
         assert stored.value == 1900.0
+
+
+class TestRecordRepositoryRequire:
+    """Independent review finding: RecordRepository had no `require()`,
+    unlike DatasetVersionRepository, leaving RecordNotFoundError declared in
+    the exception hierarchy but never actually raised by any documented
+    contract. Added for symmetry and for callers -- most importantly,
+    resolving a canonical ID as a foreign key -- that need a dangling
+    reference to fail at the point it was found rather than becoming a
+    silent None three joins later.
+    """
+
+    def test_requiring_a_present_record_returns_it(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        repo = InMemoryRecordRepository[Rating]()
+        record = rating(source, ingested_at)
+        repo.add_all([record])
+
+        assert repo.require(record.canonical_id) == record
+
+    def test_requiring_an_absent_record_fails_loudly(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        repo = InMemoryRecordRepository[Rating]()
+
+        with pytest.raises(RecordNotFoundError):
+            repo.require(derive_canonical_id(EntityType.TEAM_RATING, "does-not-exist"))
+
+    def test_requiring_a_record_not_yet_known_at_the_cutoff_fails_loudly(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        # Matches get()'s point-in-time semantics: a record that exists now
+        # but did not as of an earlier cutoff must not be returned.
+        repo = InMemoryRecordRepository[Rating]()
+        record = rating(source, ingested_at)
+        repo.add_all([record])
+
+        with pytest.raises(RecordNotFoundError):
+            repo.require(record.canonical_id, known_at=ingested_at - timedelta(days=1))
 
 
 class TestRecordRepositoryPointInTimeReads:
