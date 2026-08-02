@@ -253,8 +253,16 @@ DataProvider:
     provider_id, tier, supported_datasets, compliance_flag
     rate_limit_policy(dataset) / cache_policy(dataset) / update_pattern(dataset)
     fetch_raw(dataset, params) -> RawBatch      # exactly what the vendor returned
-    parse(raw) -> list[CanonicalRecord]         # canonical shape, single-provider
+    parse(raw) -> list[CandidateRecord]         # canonical *shape*, not yet validated
 ```
+
+`parse` returns candidates, not validated records. An adapter constructing
+canonical models directly would raise on the first malformed row and have no
+way to report it — the row would either abort the batch or be swallowed by a
+`try` inside the adapter, and both outcomes lose the signal that a provider is
+drifting. Emitting candidates lets the validation layer (§5.3.1) accept what is
+valid and quarantine the rest *with a reason*. Translation is
+provider-specific; validation is not, and they are kept apart accordingly.
 
 `fetch_raw` and `parse` are the only two methods a new adapter writes.
 Retry, rate limiting, caching, and ingestion logging are applied *around* the

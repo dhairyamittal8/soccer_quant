@@ -12,6 +12,7 @@ from soccer_quant.data.storage.ports import (
     BronzeRepository,
     DatasetVersion,
     DatasetVersionRepository,
+    QuarantineRepository,
     RecordRepository,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "BronzeRepository",
     "DatasetVersion",
     "DatasetVersionRepository",
+    "QuarantineRepository",
     "RecordRepository",
 ]

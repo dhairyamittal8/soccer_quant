@@ -40,6 +40,7 @@ from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.core.types import UtcDatetime
 from soccer_quant.data.providers.ports import DatasetType, RawBatch
 from soccer_quant.data.schemas.envelope import CanonicalRecord
+from soccer_quant.data.validation.boundary import QuarantinedRecord, QuarantineReason
 
 
 @runtime_checkable
@@ -145,6 +146,49 @@ class RecordRepository[RecordT: CanonicalRecord](Protocol):
         never more than one version of the same canonical ID — a caller
         receiving two versions of one entity would double-count it in any
         aggregate, and that error is invisible in the result.
+        """
+
+
+@runtime_checkable
+class QuarantineRepository(Protocol):
+    """Storage for candidates that failed boundary validation.
+
+    A store rather than a log line, because the two questions asked of
+    quarantine are "how much is being rejected, by whom, and why" — which
+    needs aggregation — and "what exactly did the adapter produce" — which
+    needs the record itself. Neither is answerable from a log message someone
+    has to go looking for.
+    """
+
+    def add_all(self, records: Iterable[QuarantinedRecord]) -> int:
+        """Store quarantined records. Returns how many were stored."""
+
+    def iter_records(
+        self,
+        *,
+        provider_id: str | None = None,
+        dataset: DatasetType | None = None,
+        reason: QuarantineReason | None = None,
+    ) -> Iterator[QuarantinedRecord]:
+        """Stream quarantined records, narrowed by attribution.
+
+        Filtering by provider and reason is the shape of the actual
+        investigation: a spike in `MISSING_FIELD` from one provider means that
+        adapter needs maintenance, and the records themselves show which field.
+        """
+
+    def count(
+        self,
+        *,
+        provider_id: str | None = None,
+        dataset: DatasetType | None = None,
+        reason: QuarantineReason | None = None,
+    ) -> int:
+        """How many records match, without materialising them.
+
+        The monitoring path. Rejection counts are checked far more often than
+        rejection contents, and a check that has to load every quarantined
+        payload to count them will stop being run.
         """
 
 

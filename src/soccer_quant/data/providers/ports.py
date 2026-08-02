@@ -28,13 +28,22 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Protocol, Self, runtime_checkable
+from typing import Any, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.core.types import DateRange, UtcDatetime
-from soccer_quant.data.schemas.envelope import CanonicalRecord
+
+type CandidateRecord = Mapping[str, Any]
+"""A record in canonical *shape*, whose values are not yet validated.
+
+What `parse` emits and what the validation layer consumes. `Any` is honest
+here rather than lazy: these are values that came off a CSV row or an HTML
+table and have not yet been proven to be anything. Narrowing the type would
+assert a guarantee that does not exist until validation provides it — which is
+precisely the boundary this type marks.
+"""
 
 
 class DatasetType(StrEnum):
@@ -293,16 +302,25 @@ class DataProvider(Protocol):
         only copy and the source may not serve the same bytes again.
         """
 
-    def parse(self, raw: RawBatch) -> Sequence[CanonicalRecord]:
-        """Map a raw payload into canonical records.
+    def parse(self, raw: RawBatch) -> Sequence[CandidateRecord]:
+        """Map a raw payload into canonical *shape* — field names, not values.
 
-        Must be pure: same bytes in, same records out, with no network access
-        and no dependence on the current time. Purity is what makes Bronze
-        replay meaningful — a parser that consulted anything external could
-        produce different Silver from identical Bronze, and the audit trail
-        would prove nothing.
+        Returns candidates, not validated records. An adapter that constructed
+        canonical models directly would raise on the first malformed row and
+        have no way to report it: the row would either abort the batch or be
+        swallowed by a `try` inside the adapter, and both outcomes lose the
+        information that a provider is drifting. Emitting candidates lets the
+        validation layer accept what is valid and quarantine the rest *with a
+        reason*, which is the whole point of §5.3.1.
 
-        Records that cannot be mapped are the validation layer's business, not
-        this method's: `parse` produces what it can, and the boundary
-        validation that follows quarantines the rest with a reason code.
+        This is a deliberate departure from the sketch in
+        `DATA_LAYER_DESIGN.md` §3, which had `parse` returning canonical
+        records. Translation and validation are separate concerns, and only
+        one of them is provider-specific.
+
+        Must be pure: same bytes in, same candidates out, with no network
+        access and no dependence on the current time. Purity is what makes
+        Bronze replay meaningful — a parser that consulted anything external
+        could produce different Silver from identical Bronze, and the audit
+        trail would prove nothing.
         """

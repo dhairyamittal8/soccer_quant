@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from soccer_quant.data.providers.ports import (
     CachePolicy,
+    CandidateRecord,
     ComplianceFlag,
     DataProvider,
     DatasetType,
@@ -27,7 +28,6 @@ from soccer_quant.data.providers.ports import (
     RawBatch,
     UpdatePattern,
 )
-from soccer_quant.data.schemas.envelope import CanonicalRecord
 
 FETCHED_AT = datetime(2026, 8, 2, 12, 0, tzinfo=UTC)
 
@@ -69,8 +69,15 @@ class FakeMultiDatasetProvider:
             payload=b"Date,HomeTeam,AwayTeam\n2025-08-16,Arsenal,Chelsea\n",
         )
 
-    def parse(self, raw: RawBatch) -> Sequence[CanonicalRecord]:
-        return ()
+    def parse(self, raw: RawBatch) -> Sequence[CandidateRecord]:
+        # Canonical *shape* — field names, not validated values. Whether
+        # "Arsenal" resolves to a team and whether the date parses are the
+        # validation layer's questions, and keeping them there is what lets a
+        # malformed row be quarantined with a reason instead of aborting the
+        # batch or being swallowed by a `try` in here.
+        header, *rows = raw.payload.decode().strip().splitlines()
+        columns = header.split(",")
+        return [dict(zip(columns, row.split(","), strict=True)) for row in rows]
 
 
 class TestProtocolConformance:
@@ -95,6 +102,20 @@ class TestProtocolConformance:
         assert provider.rate_limit_policy(
             DatasetType.MATCH_ODDS_HISTORICAL
         ) != provider.rate_limit_policy(DatasetType.FIXTURES)
+
+    def test_parse_emits_candidates_rather_than_validated_records(self) -> None:
+        # The port returns canonical shape, not canonical records. An adapter
+        # constructing models directly would raise on the first malformed row
+        # with no way to report it — the row would either abort the batch or
+        # be swallowed inside the adapter, and both lose the signal that a
+        # provider is drifting.
+        provider: DataProvider = FakeMultiDatasetProvider()
+
+        candidates = provider.parse(provider.fetch_raw(DatasetType.FIXTURES, FetchParams()))
+
+        assert list(candidates) == [
+            {"Date": "2025-08-16", "HomeTeam": "Arsenal", "AwayTeam": "Chelsea"}
+        ]
 
     def test_an_object_missing_a_method_does_not_satisfy_the_port(self) -> None:
         class Incomplete:
