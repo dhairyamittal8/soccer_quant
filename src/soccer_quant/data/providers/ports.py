@@ -300,6 +300,26 @@ class DataProvider(Protocol):
         Implementations must not parse, filter, or normalise here. Anything
         this method discards is discarded permanently, since Bronze is the
         only copy and the source may not serve the same bytes again.
+
+        Raises:
+            ProviderFetchError: The provider could not be reached, or
+                returned a transport-level error. Retryable.
+            RateLimitError: The provider's rate limit was hit, or would be by
+                proceeding.
+            ProviderUnavailableError: This provider is disabled by
+                configuration or its `compliance_flag`, for this dataset.
+
+        This is `ProviderError`'s contract, stated here rather than left
+        implicit: the pipeline's failure-isolation policy — one provider
+        failing degrades that provider's contribution, never the run — is
+        written as a single `except ProviderError`, and that only works if
+        every implementation actually raises from this family rather than
+        letting a provider-specific exception (an HTTP client's own timeout
+        type, a scraping library's parse error) escape uncaught. Wrapping at
+        the adapter boundary is `fetch_raw`'s responsibility, not the
+        retry/rate-limit/cache wrapper's — see the module docstring.
+        `ProviderParseError` is `parse`'s exception, not this method's:
+        `fetch_raw` must not parse.
         """
 
     def parse(self, raw: RawBatch) -> Sequence[CandidateRecord]:
@@ -323,4 +343,11 @@ class DataProvider(Protocol):
         Bronze replay meaningful — a parser that consulted anything external
         could produce different Silver from identical Bronze, and the audit
         trail would prove nothing.
+
+        Raises:
+            ProviderParseError: The payload cannot be interpreted *at all* —
+                not a CSV/HTML/JSON shape this adapter recognises, so there
+                is no per-row candidate to emit. A payload that parses but
+                contains bad values is not this: emit the candidate as-is and
+                let validation quarantine it with a reason, per above.
         """
