@@ -211,3 +211,8 @@ class TestMatchResult:
 
     def test_half_time_is_optional(self, source: SourceRef, ingested_at: datetime) -> None:
         assert self._result(source, ingested_at, full_time=Score(home=2, away=1)).half_time is None
+
+    def test_event_time_is_kickoff(self, source: SourceRef, ingested_at: datetime) -> None:
+        result = self._result(source, ingested_at, full_time=Score(home=2, away=1))
+
+        assert result.event_time == KICKOFF

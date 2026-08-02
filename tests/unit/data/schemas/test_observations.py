@@ -95,6 +95,9 @@ class TestMatchTeamStats:
     ) -> None:
         assert self._stats(source, ingested_at, expected_goals=7.4).expected_goals == 7.4
 
+    def test_event_time_is_kickoff(self, source: SourceRef, ingested_at: datetime) -> None:
+        assert self._stats(source, ingested_at).event_time == KICKOFF
+
 
 class TestPlayerMatchStats:
     def _stats(
@@ -133,6 +136,9 @@ class TestPlayerMatchStats:
         other = self._stats(source, ingested_at, team_id=CHELSEA)
 
         assert one.canonical_id == other.canonical_id
+
+    def test_event_time_is_kickoff(self, source: SourceRef, ingested_at: datetime) -> None:
+        assert self._stats(source, ingested_at).event_time == KICKOFF
 
 
 class TestTeamRating:
@@ -202,6 +208,19 @@ class TestMarketValue:
             )
 
         assert valuation(date(2025, 1, 1)).canonical_id != valuation(date(2025, 7, 1)).canonical_id
+
+    def test_event_time_anchors_a_dated_fact_to_midnight_utc(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        value = MarketValue(
+            player_id=PLAYER,
+            as_of=date(2025, 1, 1),
+            value_eur=Decimal("120000000"),
+            ingested_at=ingested_at,
+            sources=(source,),
+        )
+
+        assert value.event_time == datetime(2025, 1, 1, tzinfo=UTC)
 
     def test_a_negative_valuation_is_rejected(
         self, source: SourceRef, ingested_at: datetime
@@ -276,6 +295,11 @@ class TestTransferEvent:
 
         assert out.canonical_id != back.canonical_id
 
+    def test_event_time_anchors_a_dated_fact_to_midnight_utc(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        assert self._transfer(source, ingested_at).event_time == datetime(2025, 7, 1, tzinfo=UTC)
+
 
 class TestWeatherObservation:
     def _weather(
@@ -303,6 +327,11 @@ class TestWeatherObservation:
         at_kickoff = self._weather(source, ingested_at, observed_at=KICKOFF)
 
         assert forecast.canonical_id != at_kickoff.canonical_id
+
+    def test_event_time_is_the_observation_instant(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        assert self._weather(source, ingested_at).event_time == KICKOFF
 
     @pytest.mark.parametrize(
         ("field", "value"),
