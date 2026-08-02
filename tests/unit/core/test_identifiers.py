@@ -126,6 +126,24 @@ class TestDeriveCanonicalId:
 
         assert derive_canonical_id(EntityType.FIXTURE, "Arsenal", kickoff).startswith("fixture-")
 
+    def test_signed_integers_do_not_collide_on_sign(self) -> None:
+        # normalize_name treats "-" as incidental punctuation and strips it,
+        # which is correct for a name but wrong for an integer: sign is the
+        # value. -5 and 5 must not derive the same identifier.
+        assert derive_canonical_id(EntityType.TEAM, "x", -5) != derive_canonical_id(
+            EntityType.TEAM, "x", 5
+        )
+
+    def test_integers_do_not_collide_with_their_string_form(self) -> None:
+        # Without a distinct tag, int(5) and str("5") both normalize to "5"
+        # and would be indistinguishable natural-key parts.
+        assert derive_canonical_id(EntityType.TEAM, 5) != derive_canonical_id(EntityType.TEAM, "5")
+
+    def test_integers_are_still_deterministic(self) -> None:
+        assert derive_canonical_id(EntityType.TEAM, "x", 7) == derive_canonical_id(
+            EntityType.TEAM, "x", 7
+        )
+
     def test_rejects_an_empty_natural_key(self) -> None:
         # An ID derived from nothing would be identical for every entity of
         # its type, silently merging all of them.

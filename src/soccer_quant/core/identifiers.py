@@ -69,6 +69,15 @@ recorded country" and "this team's country is the empty string" are
 different facts, and collapsing them would silently merge two entities.
 """
 
+_INT_TAG = "\x02"
+"""Prefix marking an encoded integer, distinct from normalized text.
+
+`normalize_name` never produces this character (it only ever emits lowercase
+letters, digits, and single spaces), so a tagged integer can never collide
+with a string or date part. The tag also means an integer is never routed
+through `normalize_name` at all — see `_encode_part` for why that matters.
+"""
+
 
 class EntityType(StrEnum):
     """The canonical entity types, and the namespace each ID is minted in.
@@ -145,21 +154,17 @@ def normalize_name(value: str) -> str:
     return " ".join(depunctuated.casefold().split())
 
 
-def _render_part(part: str | int | date | datetime) -> str:
-    """Render one natural-key part as text, before normalization.
+def _render_part(part: str | date | datetime) -> str:
+    """Render a string, date, or datetime part as text, before normalization.
 
     Each type gets exactly one textual form. ISO 8601 for dates and
     datetimes because it is the form every provider and every serialization
     boundary already agrees on.
+
+    Integers are handled separately in `_encode_part`, not here — see its
+    docstring for why they cannot go through the same path.
     """
     match part:
-        case bool():
-            # Guarded before `int` because `bool` is a subclass of `int` in
-            # Python: without this, True would render as "1", colliding with
-            # the integer 1.
-            raise DomainError("bool is not a valid natural-key part; use an explicit string")
-        case int():
-            return str(part)
         case datetime() | date():
             # `datetime` is a subclass of `date`, so both are handled here;
             # `isoformat` dispatches to the right one.
@@ -171,21 +176,37 @@ def _render_part(part: str | int | date | datetime) -> str:
 def _encode_part(part: NaturalKeyPart) -> str:
     """Render a natural-key part to text and normalize it for hashing.
 
-    Rendering and normalization are separate steps applied to *every* part,
-    which is what makes the encoding path-independent: a date that reached us
-    as a `date` object and the same date that reached us as the string
-    "2025-08-16" both render to "2025-08-16" and then normalize to the same
-    text, so they hash identically. If normalization were applied only to
-    values that arrived as strings, the same fixture ingested by two adapters
-    — one parsing dates, one not — would mint two different IDs, and the
-    duplicate would be invisible until something downstream disagreed.
+    Strings, dates, and datetimes are rendered to text and then normalized —
+    separate steps applied to *every* part, which is what makes the encoding
+    path-independent: a date that reached us as a `date` object and the same
+    date that reached us as the string "2025-08-16" both render to
+    "2025-08-16" and then normalize to the same text, so they hash
+    identically. If normalization were applied only to values that arrived
+    as strings, the same fixture ingested by two adapters — one parsing
+    dates, one not — would mint two different IDs, and the duplicate would
+    be invisible until something downstream disagreed. This works because
+    `normalize_name` is idempotent: normalizing an already-normalized value
+    is a no-op, so it is safe to apply unconditionally.
 
-    This works because `normalize_name` is idempotent: normalizing an
-    already-normalized value is a no-op, so it is safe to apply
-    unconditionally.
+    Integers are deliberately **not** routed through that path. `normalize_name`
+    strips punctuation — including a leading "-" — because punctuation is
+    incidental in a *name*. It is not incidental in an integer: sign is the
+    value's meaning, and `normalize_name(str(-5))` and `normalize_name(str(5))`
+    both reduce to "5", silently merging two different natural keys. Integers
+    are instead tagged with a control character `normalize_name` never
+    produces, which both preserves the sign and guarantees an integer can
+    never collide with a string or date part that happens to render as the
+    same digits.
     """
     if part is None:
         return _NULL_PART
+    if isinstance(part, bool):
+        # Checked before `int`, since `bool` is a subclass of `int` in
+        # Python: without this, `True` would tag as `f"{_INT_TAG}1"`,
+        # colliding with the integer 1.
+        raise DomainError("bool is not a valid natural-key part; use an explicit string")
+    if isinstance(part, int):
+        return f"{_INT_TAG}{part}"
     return normalize_name(_render_part(part))
 
 
