@@ -106,6 +106,17 @@ strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
 
+# The market taxonomy (docs/ARCHITECTURE.md §6.1, ADR-0003) claims that
+# illegal market/selection combinations are *unrepresentable*, and the
+# canonical schemas make the same claim about invalid records. Without these
+# two settings the pydantic plugin generates `__init__(**data: Any)`, so those
+# claims would hold only at runtime — mypy would happily accept an Over/Under
+# selection on a match-winner market, and the guarantee downstream code relies
+# on when it skips its own validation would be half a guarantee.
+[tool.pydantic-mypy]
+init_typed = true
+init_forbid_extra = true
+
 [[tool.mypy.overrides]]
 module = "tests.*"
 # Test functions frequently omit a `-> None` return annotation by

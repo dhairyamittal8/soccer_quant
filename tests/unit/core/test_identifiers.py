@@ -137,7 +137,9 @@ class TestDeriveCanonicalId:
             derive_canonical_id(EntityType.TEAM, "  ", None, "...")
 
     def test_rejects_bool_parts(self) -> None:
-        # bool subclasses int in Python, so an unguarded True would encode
-        # as "1" and collide with the integer 1.
+        # bool subclasses int in Python, so True is a *statically valid*
+        # NaturalKeyPart that mypy cannot reject — and an unguarded True
+        # would encode as "1" and collide with the integer 1. The runtime
+        # guard is the only place this can be caught, which is why it exists.
         with pytest.raises(DomainError, match="bool"):
-            derive_canonical_id(EntityType.TEAM, "Arsenal", True)  # type: ignore[arg-type]
+            derive_canonical_id(EntityType.TEAM, "Arsenal", True)
