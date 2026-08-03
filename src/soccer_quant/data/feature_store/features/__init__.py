@@ -15,11 +15,17 @@ otherwise share on purpose. Import the specific module instead:
 from __future__ import annotations
 
 from soccer_quant.data.feature_store.features.build import TeamFeatureTransform, build_feature_frame
+from soccer_quant.data.feature_store.features.league_history import (
+    LeagueMatch,
+    league_match_history,
+)
 from soccer_quant.data.feature_store.features.match_history import TeamMatch, team_match_history
 
 __all__ = [
+    "LeagueMatch",
     "TeamFeatureTransform",
     "TeamMatch",
     "build_feature_frame",
+    "league_match_history",
     "team_match_history",
 ]
