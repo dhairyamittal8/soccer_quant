@@ -19,7 +19,11 @@ from pathlib import Path
 from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
-from soccer_quant.data.feature_store.features import build_feature_frame, recent_form
+from soccer_quant.data.feature_store.features import (
+    build_feature_frame,
+    recent_form,
+    rest_and_scheduling,
+)
 from soccer_quant.data.feature_store.registry import FeatureDefinition
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
 from soccer_quant.data.storage.ports import RecordRepository
@@ -126,3 +130,54 @@ class TestRecentFormEndToEnd:
 
         served = store.get_features([arsenal], AS_OF)
         assert len(served.rows) == 1
+
+
+class TestRestAndSchedulingEndToEnd:
+    def test_published_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        arsenal: CanonicalId,
+        make_fixture: Callable[..., Fixture],
+        make_result: Callable[..., MatchResult],
+    ) -> None:
+        early = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([early])
+        results.add_all([make_result(early, 2, 0)])
+        # Ingested after AS_OF — must not affect the build.
+        late_fixture = make_fixture(
+            "Arsenal", "Chelsea", BASE + timedelta(weeks=1), ingested_at=LATE
+        )
+        fixtures.add_all([late_fixture])
+        results.add_all([make_result(late_fixture, 3, 0, ingested_at=LATE)])
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        frame = build_feature_frame(
+            rest_and_scheduling.DEFINITION,
+            rest_and_scheduling.compute,
+            fixtures=fixtures,
+            results=results,
+            definitions=definitions,
+            entity_ids=[arsenal],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(
+            tmp_path, rest_and_scheduling.NAME, rest_and_scheduling.VERSION
+        )
+        store.write_frame(frame)
+
+        assert (
+            definitions.require(rest_and_scheduling.NAME, rest_and_scheduling.VERSION)
+            == rest_and_scheduling.DEFINITION
+        )
+
+        served = store.get_features([arsenal], AS_OF)
+        row = served.get(arsenal)
+        assert row is not None
+        # Only `early` (5 months before AS_OF) is visible; `late_fixture` was
+        # ingested after AS_OF, so it must not shorten the measured rest gap.
+        expected_days = (AS_OF - early.kickoff_utc).total_seconds() / 86400.0
+        assert row.values["days_since_previous_match"] == expected_days
+        assert row.values["fixture_congestion_14d"] == 0.0
