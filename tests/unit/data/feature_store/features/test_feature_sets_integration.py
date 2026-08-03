@@ -1,4 +1,4 @@
-"""End-to-end integration tests for M4.5's production feature sets.
+"""End-to-end integration tests for M4.5's and M5's production feature sets.
 
 Wires each feature module against the *real* DuckDB+Parquet Silver
 backends (M3) and the real Gold `DuckDbParquetFeatureStore` (M4) — not the
@@ -13,7 +13,7 @@ run in-process against `tmp_path`), so these do not carry the
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from soccer_quant.core.exceptions import ImmutabilityError
@@ -21,12 +21,14 @@ from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
 from soccer_quant.data.feature_store.features import (
     build_feature_frame,
+    elo,
     home_away,
     recent_form,
     rest_and_scheduling,
 )
 from soccer_quant.data.feature_store.registry import FeatureDefinition
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.schemas.observations import TeamRating
 from soccer_quant.data.storage.ports import RecordRepository
 
 BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -226,3 +228,48 @@ class TestHomeAwayEndToEnd:
         assert row.values["home_ppg"] == 3.0  # only the early win
         assert row.values["home_goals_for_avg"] == 2.0
         assert row.values["away_ppg"] is None  # no away history at all
+
+
+class TestEloEndToEnd:
+    def test_ratings_are_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        ratings: RecordRepository[TeamRating],
+        make_fixture: Callable[..., Fixture],
+        make_rating: Callable[..., TeamRating],
+    ) -> None:
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        ratings.add_all(
+            [
+                make_rating("Arsenal", date(2025, 12, 1), 1900.0),
+                make_rating("Chelsea", date(2025, 12, 1), 1800.0),
+                # A later, higher Arsenal rating, ingested after AS_OF —
+                # must not affect the build.
+                make_rating("Arsenal", date(2026, 1, 15), 2100.0, ingested_at=LATE),
+            ]
+        )
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        frame = build_feature_frame(
+            elo.DEFINITION,
+            elo.compute,
+            fixtures=fixtures,
+            results=ratings,
+            definitions=definitions,
+            entity_ids=[fixture.canonical_id],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, elo.NAME, elo.VERSION)
+        store.write_frame(frame)
+
+        assert definitions.require(elo.NAME, elo.VERSION) == elo.DEFINITION
+
+        served = store.get_features([fixture.canonical_id], AS_OF)
+        row = served.get(fixture.canonical_id)
+        assert row is not None
+        assert row.values["home_elo"] == 1900.0  # not the later, unseen 2100.0
+        assert row.values["away_elo"] == 1800.0
+        assert row.values["elo_diff"] == 100.0

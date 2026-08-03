@@ -1,6 +1,8 @@
-"""M4.5: the first production feature sets built on the M4 feature store
-infrastructure — recent form, rest & scheduling, and home/away performance.
-See docs/adr/0009-feature-store-scope-and-gold-storage.md's milestone note.
+"""M4.5's production feature sets (recent form, rest & scheduling,
+home/away performance — see
+docs/adr/0009-feature-store-scope-and-gold-storage.md's milestone note),
+plus M5's `elo` ratings feature set, all built on the M4 feature store
+infrastructure.
 
 Each feature set's own module (`recent_form`, ...) exports its `DEFINITION`
 and `compute` under those same two names — deliberately not re-exported

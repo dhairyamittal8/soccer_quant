@@ -1,6 +1,7 @@
 """Shared build wiring for every feature module in this package: register
 the definition, compute one row per entity through a point-in-time view of
-`Fixture`/`MatchResult`, and assemble the result as one `FeatureFrame`.
+`Fixture` and a second Silver repository, and assemble the result as one
+`FeatureFrame`.
 
 Registration happens here rather than being left to each call site so that
 publishing a frame can never race ahead of registering what it conforms
@@ -8,6 +9,14 @@ to — a build function that forgot to call `FeatureDefinitionRepository
 .register` would still work today and break only the first time a caller
 tried to resolve the definition, which is exactly the kind of omission
 this centralizes away.
+
+Generic in the second repository's record type — `MatchResult` for
+`recent_form`/`rest_and_scheduling`/`home_away`'s team-history join,
+`TeamRating` for `elo`'s pre-match rating lookup — rather than one
+`build_feature_frame` per pairing, since the wiring (register once, view
+both repositories at the same `as_of`, validate the computed columns, skip
+entities with nothing computable) does not depend on which second entity
+type a transform reads.
 """
 
 from __future__ import annotations
@@ -27,25 +36,31 @@ from soccer_quant.data.feature_store.registry import (
     FeatureDefinitionRepository,
     validate_frame_columns,
 )
-from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.schemas.envelope import CanonicalRecord
+from soccer_quant.data.schemas.fixture import Fixture
 from soccer_quant.data.storage.ports import RecordRepository
 
-type TeamFeatureTransform = Callable[
-    [PointInTimeView[Fixture], PointInTimeView[MatchResult], CanonicalId],
+type TeamFeatureTransform[SecondaryT: CanonicalRecord] = Callable[
+    [PointInTimeView[Fixture], PointInTimeView[SecondaryT], CanonicalId],
     Mapping[str, FeatureValue] | None,
 ]
-"""A per-team transform: given point-in-time views and a team's canonical
-ID, either the feature values for that team or `None` if nothing was
-computable — e.g. a team with no finished matches in its history yet.
+"""A per-entity transform: given point-in-time views over `Fixture` and one
+other Silver record type, plus an entity's canonical ID (a team for the
+existing history-based feature sets, a fixture for `elo`), either the
+feature values for that entity or `None` if nothing was computable — e.g.
+a team with no finished matches in its history yet, or a fixture whose
+teams have no rating history yet.
 """
 
 
-def build_feature_frame(
+def build_feature_frame[
+    SecondaryT: CanonicalRecord
+](
     definition: FeatureDefinition,
-    compute: TeamFeatureTransform,
+    compute: TeamFeatureTransform[SecondaryT],
     *,
     fixtures: RecordRepository[Fixture],
-    results: RecordRepository[MatchResult],
+    results: RecordRepository[SecondaryT],
     definitions: FeatureDefinitionRepository,
     entity_ids: Sequence[CanonicalId],
     as_of: UtcDatetime,

@@ -4,6 +4,8 @@ Scoped to this subdirectory rather than the root conftest: every test file
 here needs the same in-memory `RecordRepository` fake and the same
 `Fixture`/`MatchResult` builders, since they all exercise the same
 Fixture+MatchResult join (`match_history.team_match_history`).
+`test_elo.py` additionally needs a `TeamRating` builder, sharing the same
+in-memory repository fake rather than a second one.
 
 Test directories have no `__init__.py` (root conftest's own docstring), so
 a test module cannot import this file by dotted path — everything a test
@@ -15,7 +17,7 @@ factory-as-fixture pattern, rather than as plain module-level names.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from datetime import datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -23,6 +25,7 @@ from soccer_quant.core.identifiers import CanonicalId, EntityType, derive_canoni
 from soccer_quant.core.types import MatchStatus, Score
 from soccer_quant.data.schemas.envelope import CanonicalRecord, SourceRef
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.schemas.observations import TeamRating
 from soccer_quant.data.storage.ports import RecordRepository
 
 PROVIDER_ID = "fake_provider"
@@ -81,6 +84,11 @@ def fixtures() -> RecordRepository[Fixture]:
 @pytest.fixture
 def results() -> RecordRepository[MatchResult]:
     return InMemoryRecordRepository[MatchResult]()
+
+
+@pytest.fixture
+def ratings() -> RecordRepository[TeamRating]:
+    return InMemoryRecordRepository[TeamRating]()
 
 
 @pytest.fixture
@@ -156,6 +164,35 @@ def make_result() -> Callable[..., MatchResult]:
                 SourceRef(
                     provider_id=PROVIDER_ID,
                     provider_native_id=str(fixture.canonical_id),
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
+
+
+@pytest.fixture
+def make_rating() -> Callable[..., TeamRating]:
+    def _make(
+        team: str,
+        as_of: date,
+        rating: float,
+        *,
+        ingested_at: datetime | None = None,
+        rating_system: str = "clubelo",
+    ) -> TeamRating:
+        when = ingested_at or datetime.combine(as_of, datetime.min.time(), tzinfo=UTC)
+        return TeamRating(
+            team_id=_team_id(team),
+            rating_system=rating_system,
+            as_of=as_of,
+            rating=rating,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=f"{team}-{as_of}",
                     retrieved_at=when,
                 ),
             ),
