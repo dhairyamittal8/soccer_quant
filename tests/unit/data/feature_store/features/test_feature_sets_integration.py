@@ -28,13 +28,19 @@ from soccer_quant.data.feature_store.features import (
     build_feature_frame,
     elo,
     home_away,
+    player_availability,
     recent_form,
     rest_and_scheduling,
     xg_form,
 )
 from soccer_quant.data.feature_store.registry import FeatureDefinition
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
-from soccer_quant.data.schemas.observations import MatchTeamStats, TeamRating
+from soccer_quant.data.schemas.observations import (
+    MatchTeamStats,
+    PlayerAvailability,
+    PlayerAvailabilityStatus,
+    TeamRating,
+)
 from soccer_quant.data.storage.ports import RecordRepository
 
 BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -378,3 +384,61 @@ class TestXgFormEndToEnd:
 
         served = store.get_features([arsenal], AS_OF)
         assert len(served.rows) == 1
+
+
+class TestPlayerAvailabilityEndToEnd:
+    def test_availability_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        availability: RecordRepository[PlayerAvailability],
+        arsenal: CanonicalId,
+        make_player_availability: Callable[..., PlayerAvailability],
+    ) -> None:
+        availability.add_all(
+            [
+                make_player_availability(
+                    "Saliba", "Arsenal", PlayerAvailabilityStatus.INJURED, BASE
+                ),
+                # A later status, ingested after AS_OF -- must not affect the build.
+                make_player_availability(
+                    "Saliba",
+                    "Arsenal",
+                    PlayerAvailabilityStatus.AVAILABLE,
+                    BASE + timedelta(weeks=1),
+                    ingested_at=LATE,
+                ),
+            ]
+        )
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        # player_availability reuses build_feature_frame directly, its
+        # transform simply ignoring the Fixture view -- proving that wiring
+        # choice works against the real Gold backend too.
+        frame = build_feature_frame(
+            player_availability.DEFINITION,
+            player_availability.compute,
+            fixtures=fixtures,
+            results=availability,
+            definitions=definitions,
+            entity_ids=[arsenal],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(
+            tmp_path, player_availability.NAME, player_availability.VERSION
+        )
+        store.write_frame(frame)
+
+        assert (
+            definitions.require(player_availability.NAME, player_availability.VERSION)
+            == player_availability.DEFINITION
+        )
+
+        served = store.get_features([arsenal], AS_OF)
+        row = served.get(arsenal)
+        assert row is not None
+        # Only the INJURED status is visible; the later AVAILABLE status was
+        # ingested after AS_OF.
+        assert row.values["players_injured"] == 1.0
+        assert row.values["players_unavailable_total"] == 1.0

@@ -65,6 +65,7 @@ class DatasetType(StrEnum):
     MARKET_VALUE = "market_value"
     TRANSFER = "transfer"
     WEATHER = "weather"
+    PLAYER_AVAILABILITY = "player_availability"
 
 
 class UpdatePattern(StrEnum):

@@ -25,6 +25,8 @@ from soccer_quant.data.schemas.envelope import SourceRef
 from soccer_quant.data.schemas.observations import (
     MarketValue,
     MatchTeamStats,
+    PlayerAvailability,
+    PlayerAvailabilityStatus,
     PlayerMatchStats,
     TeamRating,
     TransferEvent,
@@ -348,3 +350,52 @@ class TestWeatherObservation:
     ) -> None:
         with pytest.raises(ValidationError):
             self._weather(source, ingested_at, **{field: value})
+
+
+class TestPlayerAvailability:
+    def _availability(
+        self, source: SourceRef, ingested_at: datetime, **kwargs: object
+    ) -> PlayerAvailability:
+        defaults: dict[str, object] = {
+            "player_id": PLAYER,
+            "team_id": ARSENAL,
+            "status": PlayerAvailabilityStatus.INJURED,
+            "as_of": KICKOFF,
+            "ingested_at": ingested_at,
+            "sources": (source,),
+        }
+        return PlayerAvailability(**{**defaults, **kwargs})  # type: ignore[arg-type]
+
+    def test_event_time_is_the_status_instant(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        assert self._availability(source, ingested_at).event_time == KICKOFF
+
+    def test_a_status_change_is_a_new_record_not_an_overwrite(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        # Two statuses for the same player at different instants are two
+        # distinct facts in the series, matching TeamRating's own precedent.
+        injured = self._availability(source, ingested_at, as_of=KICKOFF)
+        later = self._availability(
+            source,
+            ingested_at,
+            as_of=datetime(2025, 8, 20, tzinfo=UTC),
+            status=PlayerAvailabilityStatus.AVAILABLE,
+        )
+
+        assert injured.canonical_id != later.canonical_id
+
+    def test_reason_and_chance_of_playing_are_optional(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        availability = self._availability(source, ingested_at)
+
+        assert availability.reason is None
+        assert availability.chance_of_playing_pct is None
+
+    def test_an_out_of_range_chance_of_playing_is_rejected(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        with pytest.raises(ValidationError):
+            self._availability(source, ingested_at, chance_of_playing_pct=101.0)

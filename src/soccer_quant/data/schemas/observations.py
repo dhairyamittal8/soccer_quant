@@ -236,3 +236,67 @@ class WeatherObservation(TemporalRecord):
     @property
     def event_time(self) -> UtcDatetime:
         return self.observed_at
+
+
+class PlayerAvailabilityStatus(StrEnum):
+    """A player's fitness/eligibility to play, as one provider reports it.
+
+    Modelled as the union `data/providers/fpl.py`'s own payload actually
+    uses (M7) rather than as two separate "injury" and "suspension" concepts
+    guessed at ahead of a real payload — per ARCHITECTURE.md §5.3's own rule
+    for this milestone's new entities, the canonical shape is settled
+    against what a provider actually reports. A provider distinguishing
+    injury from suspension in free text (`PlayerAvailability.reason`) can
+    still be read that way; the status itself only needs to answer "is this
+    player available," which is the question every consumer actually asks.
+    """
+
+    AVAILABLE = "available"
+    DOUBTFUL = "doubtful"
+    INJURED = "injured"
+    SUSPENDED = "suspended"
+    UNAVAILABLE = "unavailable"
+    """Not injured or suspended, but not selectable either — departed the
+    club, out on loan, or similar. Distinct from `AVAILABLE` because a squad
+    continuity feature must not count this player as part of the pool."""
+
+
+class PlayerAvailability(TemporalRecord):
+    """One player's availability status, as of one point in time.
+
+    A time series, like `TeamRating`: a player's status changes over a
+    season (injured, then doubtful, then available again), and a squad
+    continuity feature needs that history, not just today's snapshot.
+    """
+
+    entity_type: ClassVar[EntityType] = EntityType.PLAYER_AVAILABILITY
+
+    player_id: CanonicalId
+    team_id: CanonicalId
+    status: PlayerAvailabilityStatus
+    as_of: UtcDatetime
+    """When this status became true in the world, per the provider's own
+    timestamp — not when we polled it. Narrowed to required (unlike
+    `envelope`'s optional `as_of`) for the same reason `TeamRating.as_of`
+    is: a status with no validity instant is unusable, since the entire
+    point is that it changes."""
+
+    reason: str | None = Field(default=None)
+    """Free text, e.g. "Groin injury - Expected back 21 Aug" or "Suspended
+    until 29 Aug". Not parsed into a structured return-date field: providers
+    phrase this inconsistently enough that a parsed date would be a guess
+    dressed up as data, whereas the text itself is exactly what was
+    reported."""
+
+    chance_of_playing_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    """The provider's own estimate, where it publishes one (typically only
+    for `DOUBTFUL`). `None` elsewhere, not defaulted to 0 or 100 — an
+    `INJURED` player with no explicit percentage is not the same claim as
+    one a provider has scored at exactly 0%."""
+
+    def natural_key(self) -> tuple[NaturalKeyPart, ...]:
+        return (self.player_id, self.as_of)
+
+    @property
+    def event_time(self) -> UtcDatetime:
+        return self.as_of

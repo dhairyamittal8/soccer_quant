@@ -4,8 +4,9 @@ Scoped to this subdirectory rather than the root conftest: every test file
 here needs the same in-memory `RecordRepository` fake and the same
 `Fixture`/`MatchResult` builders, since they all exercise the same
 Fixture+MatchResult join (`match_history.team_match_history`).
-`test_elo.py` additionally needs a `TeamRating` builder, and `test_xg_form.py`
-a `MatchTeamStats` builder, sharing the same in-memory repository fake
+`test_elo.py` additionally needs a `TeamRating` builder, `test_xg_form.py`
+a `MatchTeamStats` builder, and `test_player_availability.py` a
+`PlayerAvailability` builder, sharing the same in-memory repository fake
 rather than a second one each.
 
 Test directories have no `__init__.py` (root conftest's own docstring), so
@@ -26,7 +27,12 @@ from soccer_quant.core.identifiers import CanonicalId, EntityType, derive_canoni
 from soccer_quant.core.types import MatchStatus, Score
 from soccer_quant.data.schemas.envelope import CanonicalRecord, SourceRef
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
-from soccer_quant.data.schemas.observations import MatchTeamStats, TeamRating
+from soccer_quant.data.schemas.observations import (
+    MatchTeamStats,
+    PlayerAvailability,
+    PlayerAvailabilityStatus,
+    TeamRating,
+)
 from soccer_quant.data.storage.ports import RecordRepository
 
 PROVIDER_ID = "fake_provider"
@@ -95,6 +101,11 @@ def ratings() -> RecordRepository[TeamRating]:
 @pytest.fixture
 def stats() -> RecordRepository[MatchTeamStats]:
     return InMemoryRecordRepository[MatchTeamStats]()
+
+
+@pytest.fixture
+def availability() -> RecordRepository[PlayerAvailability]:
+    return InMemoryRecordRepository[PlayerAvailability]()
 
 
 @pytest.fixture
@@ -231,6 +242,48 @@ def make_rating() -> Callable[..., TeamRating]:
                 SourceRef(
                     provider_id=PROVIDER_ID,
                     provider_native_id=f"{team}-{as_of}",
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
+
+
+def _player_id(name: str) -> CanonicalId:
+    return derive_canonical_id(EntityType.PLAYER, name)
+
+
+@pytest.fixture
+def player_id() -> Callable[[str], CanonicalId]:
+    return _player_id
+
+
+@pytest.fixture
+def make_player_availability() -> Callable[..., PlayerAvailability]:
+    def _make(
+        player: str,
+        team: str,
+        status: PlayerAvailabilityStatus,
+        as_of: datetime,
+        *,
+        reason: str | None = None,
+        chance_of_playing_pct: float | None = None,
+        ingested_at: datetime | None = None,
+    ) -> PlayerAvailability:
+        when = ingested_at or as_of
+        return PlayerAvailability(
+            player_id=_player_id(player),
+            team_id=_team_id(team),
+            status=status,
+            as_of=as_of,
+            reason=reason,
+            chance_of_playing_pct=chance_of_playing_pct,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=f"{player}-{as_of.isoformat()}",
                     retrieved_at=when,
                 ),
             ),

@@ -103,6 +103,7 @@ class EntityType(StrEnum):
     TRANSFER_EVENT = "transfer_event"
     ODDS_QUOTE = "odds_quote"
     WEATHER_OBSERVATION = "weather_observation"
+    PLAYER_AVAILABILITY = "player_availability"
 
 
 type NaturalKeyPart = str | int | date | datetime | None
