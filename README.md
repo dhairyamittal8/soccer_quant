@@ -19,16 +19,19 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 (project scaffolding), 2 (core domain types and canonical
-schemas), and 3 (first real data provider — football-data.co.uk — plus
-DuckDB+Parquet/PostgreSQL storage and the bronze→silver ingestion
-pipeline for the Premier League) are complete. Milestone 4's feature
-store infrastructure (point-in-time retrieval, snapshot/lineage
-publishing, the feature definition registry, and a DuckDB+Parquet Gold
-backend) is built and tested end-to-end, but its initial concrete
-feature set (recent form, rest days, home/away splits) is not yet
-implemented — see the roadmap. No models, pricing, or risk logic exists
-yet by design.
+Milestones 1 through 6 are complete: project scaffolding and canonical
+schemas (M1-M2); the first real data provider (football-data.co.uk) with
+DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
+point-in-time feature store, with its initial feature set — recent form,
+rest days, home/away splits, and pre-match Elo ratings — built on top of
+it (M4/M4.5); the Elo rating provider, the canonical `Prediction`
+artifact, a Nautilus catalog projection, and a signal-time backtest engine
+(M5); and the first statistical prediction models — an independent
+Poisson baseline and Dixon-Coles with time-decay weighting and the
+low-score correlation correction, a shared score-line probability matrix
+covering all four v1 markets, and calibration/evaluation against the
+bookmaker's own implied probabilities and an Elo baseline (M6). No
+pricing or risk logic exists yet by design — see the roadmap.
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the

@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v8 — Milestones 1-5 complete, Milestone 6 next
+Status: v9 — Milestones 1-6 complete, Milestone 7 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -189,7 +189,7 @@ Markets: 1X2 only. Over/Under and BTTS arrive with the goals models in M6.
 `integrations/nautilus/projection.py`, and the M5 parts of the feature-store
 and provider layers; 93% coverage on `backtest/engine.py`.
 
-### M6 — Poisson & Dixon-Coles Models
+### M6 — Poisson & Dixon-Coles Models *(complete)*
 
 Independent Poisson baseline, then Dixon-Coles with time-decay
 weighting and the ρ low-score correction, validated against published
@@ -198,6 +198,58 @@ reference parameter estimates (ARCHITECTURE.md §8.5).
 These are the first models producing a goal-count/scoreline distribution
 rather than only 1X2 probabilities, which is what unlocks markets 2 and 3
 (Over/Under 2.5, BTTS) in M11.
+
+**Delivered as four commits:**
+1. `models/poisson`, the closed-form ratio-based independent Poisson model:
+   each team's home/away attack and defence strength is its own goal rate
+   divided by the league-average rate for that venue side, combined into a
+   fixture's expected goals (λ_home, λ_away). Built on a new, additive
+   Feature Store join, `data/feature_store/features/league_history.py`
+   (`league_match_history`), extending `match_history.py`'s existing
+   team-scoped join to the league-wide match history the goal-count models
+   need — point-in-time correct via `PointInTimeView`, same as every other
+   feature module, so models consume Feature Store output exclusively (§5.6).
+2. `models/dixon_coles`, the bivariate Poisson with the τ low-score
+   correction and exponential time-decay weighting, jointly fitting attack,
+   defence, home-advantage, and ρ by maximizing a weighted log-likelihood
+   via `scipy.optimize` (added as a dependency for this milestone's
+   numerical fitting need, per §8.2's incremental-dependency rule — Commit
+   1 needed none). τ is validated against Dixon & Coles (1997)'s published
+   closed-form equations directly; `fit` is validated by recovering known
+   ground-truth parameters from synthetic data sampled from the model's own
+   generating process with a fixed seed, since the original paper's dataset
+   is not available in this environment (§8.5's evidentiary bar, met on
+   reproducible synthetic data instead).
+3. `models/scoreline_matrix`, the joint scoreline probability grid (§6.1's
+   full model-layer requirement across all four v1 markets) built from a
+   pair of expected goals and an optional τ correction — one builder shared
+   by both models (ρ=0.0 for Poisson's independence assumption) — exposing
+   Match Winner, Over/Under, Both Teams To Score, and Correct Score
+   probabilities, the last as the grid itself keyed by the existing
+   `core.types.Score`.
+4. `models/evaluation` (plus `models/metrics` for the Ranked Probability
+   Score and `models/elo_baseline`, a lightweight ordinal-logistic
+   comparison baseline over the existing `elo_diff` feature — explicitly
+   not the dynamic Elo rating model §6 reserves for `models/elo/`'s own
+   future milestone): calibration and evaluation of the Poisson and
+   Dixon-Coles models against each other, against the bookmaker's own
+   (proportionally de-vigged) implied probabilities, and against the Elo
+   baseline, reusing `backtest.engine.evaluate` (M5) directly for Brier
+   score, log loss, and the calibration curve rather than duplicating them.
+
+`make check` clean after each commit; 100% coverage on every module this
+milestone touches. Two real numerical bugs were found and fixed while
+validating against synthetic data: an overflowing `sigmoid` in the Elo
+baseline's fit, and a source probability that can legitimately underflow to
+exactly 0.0, which the canonical `Prediction` schema's `predicted_probability
+> 0` constraint rejects — floored at the `Prediction`-construction boundary,
+mirroring `backtest.engine`'s own epsilon clamp.
+
+No CLI entrypoint or `pipelines/` wiring was built — as with M3, neither
+this document nor any ADR requires one for M6 completion, and the milestone's
+capability is proven by its test suite (including an integration test that
+runs all four probability sources through the same harness end to end),
+matching the precedent M3 and M4 set for capability-without-CLI milestones.
 
 ### M7 — Extended Data Domains
 
