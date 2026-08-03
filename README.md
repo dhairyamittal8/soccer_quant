@@ -16,6 +16,9 @@ and production-quality engineering throughout. See:
   implementation plan. Only one milestone is ever in progress at a time.
 - [`docs/adr/`](docs/adr/README.md) — the decisions that shaped the system,
   the context that forced them, and the costs accepted.
+- [`docs/FEATURE_STORE_XG_PIPELINE.md`](docs/FEATURE_STORE_XG_PIPELINE.md) —
+  developer documentation for the xG feature pipeline (M7): data flow,
+  point-in-time correctness, the feature catalog, and how to extend it.
 
 ## Status
 
