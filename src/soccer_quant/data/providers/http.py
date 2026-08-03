@@ -54,8 +54,22 @@ class HttpResponse(BaseModel):
 class HttpClient(Protocol):
     """What a provider adapter needs from a transport, and nothing more."""
 
-    def get(self, url: str, *, params: Mapping[str, str] | None = None) -> HttpResponse:
+    def get(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
         """Perform a GET request.
+
+        Args:
+            headers: Request headers beyond whatever the client sends by
+                default. Added for `understat.py` (M7): its endpoint 404s
+                without `X-Requested-With: XMLHttpRequest`, a real
+                requirement neither `football_data_co_uk.py` nor
+                `clubelo.py` had — optional and additive, so every existing
+                caller is unaffected.
 
         Raises:
             ProviderFetchError: The request could not complete at the
@@ -85,9 +99,15 @@ class HttpxClient:
         self._provider_id = provider_id
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
-    def get(self, url: str, *, params: Mapping[str, str] | None = None) -> HttpResponse:
+    def get(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
         try:
-            response = self._client.get(url, params=params)
+            response = self._client.get(url, params=params, headers=headers)
         except httpx.RequestError as exc:
             raise ProviderFetchError(
                 f"transport failure fetching {url}: {exc}",
@@ -111,6 +131,7 @@ def fetch_raw_batch(
     dataset: DatasetType,
     url: str,
     params: Mapping[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> RawBatch:
     """Fetch one URL and wrap the response as a `RawBatch`.
 
@@ -122,7 +143,7 @@ def fetch_raw_batch(
     construction, which is what lets a stored payload prove its own
     integrity rather than trusting a value handed to it.
     """
-    response = client.get(url, params=params)
+    response = client.get(url, params=params, headers=headers)
 
     if response.status_code == 429:
         retry_after = response.headers.get("retry-after")

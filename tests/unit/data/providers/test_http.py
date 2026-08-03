@@ -37,10 +37,16 @@ class FakeHttpClient:
     ) -> None:
         self._response = response
         self._raises = raises
-        self.calls: list[tuple[str, Mapping[str, str] | None]] = []
+        self.calls: list[tuple[str, Mapping[str, str] | None, Mapping[str, str] | None]] = []
 
-    def get(self, url: str, *, params: Mapping[str, str] | None = None) -> HttpResponse:
-        self.calls.append((url, params))
+    def get(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
+        self.calls.append((url, params, headers))
         if self._raises is not None:
             raise self._raises
         assert self._response is not None
@@ -92,7 +98,7 @@ class TestFetchRawBatch:
         assert batch.provider_id == PROVIDER_ID
         assert batch.dataset is DatasetType.MATCH_RESULTS
         assert batch.payload == BODY
-        assert client.calls == [(URL, None)]
+        assert client.calls == [(URL, None, None)]
 
     def test_the_content_hash_is_derived_from_the_payload(self) -> None:
         client = FakeHttpClient(response(content=b"exact bytes"))
@@ -114,7 +120,20 @@ class TestFetchRawBatch:
             params={"season": "2526"},
         )
 
-        assert client.calls == [(URL, {"season": "2526"})]
+        assert client.calls == [(URL, {"season": "2526"}, None)]
+
+    def test_headers_are_passed_through_to_the_client(self) -> None:
+        client = FakeHttpClient(response())
+
+        fetch_raw_batch(
+            client,
+            provider_id=PROVIDER_ID,
+            dataset=DatasetType.MATCH_RESULTS,
+            url=URL,
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+
+        assert client.calls == [(URL, None, {"X-Requested-With": "XMLHttpRequest"})]
 
     def test_a_429_becomes_a_rate_limit_error_carrying_retry_after(self) -> None:
         client = FakeHttpClient(response(status_code=429, headers={"retry-after": "30"}))
@@ -208,6 +227,19 @@ class TestHttpxClient:
         assert result.status_code == 200
         assert result.content == b"payload"
         assert result.headers["x-test"] == "1"
+
+    def test_headers_reach_the_underlying_request(self) -> None:
+        received: dict[str, str] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            received["x-requested-with"] = request.headers.get("x-requested-with", "")
+            return httpx.Response(200, content=b"payload")
+
+        client = HttpxClient(PROVIDER_ID, transport=httpx.MockTransport(handler))
+
+        client.get(URL, headers={"X-Requested-With": "XMLHttpRequest"})
+
+        assert received["x-requested-with"] == "XMLHttpRequest"
 
     def test_a_transport_failure_becomes_a_provider_fetch_error(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

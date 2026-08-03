@@ -74,7 +74,13 @@ class FakeHttpClient:
         self._response = response
         self.calls: list[tuple[str, Mapping[str, str] | None]] = []
 
-    def get(self, url: str, *, params: Mapping[str, str] | None = None) -> HttpResponse:
+    def get(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
         self.calls.append((url, params))
         return self._response
 
