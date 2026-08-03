@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v7 — Milestones 1-4 complete, Milestone 5 in progress (Elo rating provider and features delivered; Nautilus integration and backtest engine v1 outstanding)
+Status: v8 — Milestones 1-5 complete, Milestone 6 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -138,15 +138,19 @@ DuckDB+Parquet Gold backend. `make check` clean; 100% coverage on every
 module this work touches. This is the feature set M5's Elo/Poisson
 baselines train on.
 
-### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1 *(in progress: rating provider and features delivered)*
+### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1 *(complete)*
 
-Elo model implementation, plus the first version of the backtest engine.
+Elo rating integration, the first NautilusTrader projection layer, and the
+first version of the backtest engine.
 
 This is the milestone that introduces `integrations/nautilus/` and therefore
 resolves the open design problem in `ARCHITECTURE.md` §8.10: how a
 fixture-market-selection maps onto Nautilus's instrument model. Also lands
 here: the Gold → Nautilus catalog projection (ADR-0007) and the import-lint
-rule that machine-enforces the boundary (ADR-0002).
+rule that machine-enforces the boundary (ADR-0002). A new ADR, ADR-0010,
+records the three architectural decisions that had to be resolved before the
+integration could be implemented: the canonical `Prediction` artifact, the
+Nautilus projection mapping, and the signal-time odds policy for backtests.
 
 Backtests model bets against odds available at **signal time**, not closing
 odds (`ARCHITECTURE.md` §8.6), and report Brier score, log loss, and
@@ -154,27 +158,36 @@ calibration curves. This is the harness every later model is judged against.
 
 Markets: 1X2 only. Over/Under and BTTS arrive with the goals models in M6.
 
-**Delivered so far, as two commits:** `ClubEloProvider`, a `DataProvider`
-adapter serving `TEAM_RATING` from ClubElo's free per-club Elo history
-endpoint, reusing the existing generic `ingest()` Bronze→Silver pipeline
-and `RecordRepository[TeamRating]` with no new ingestion code; and
-`elo_ratings v1`, a fixture-scoped Feature Store definition (`home_elo`,
-`away_elo`, `elo_diff`, and each side's 5-period rating trend) that
-excludes any rating whose validity period starts on or after a fixture's
-own kickoff day, so a same-day ClubElo recomputation cannot leak that
-match's own result into a "pre-match" feature. `build_feature_frame` was
-generalized from a hardcoded `(Fixture, MatchResult)` pair to a generic
-second Silver record type so `elo` could reuse the same wiring the M4.5
-feature sets already use, with no change to their own call sites. `make
-check` clean; 100% coverage on every module this work touches.
+**Delivered as five commits:**
+1. `ClubEloProvider`, a `DataProvider` adapter serving `TEAM_RATING` from
+   ClubElo's free per-club Elo history endpoint, reusing the existing generic
+   `ingest()` Bronze→Silver pipeline and `RecordRepository[TeamRating]` with
+   no new ingestion code.
+2. `elo_ratings v1`, a fixture-scoped Feature Store definition (`home_elo`,
+   `away_elo`, `elo_diff`, and each side's 5-period rating trend) that
+   excludes any rating whose validity period starts on or after a fixture's
+   own kickoff day, so a same-day ClubElo recomputation cannot leak that
+   match's own result into a "pre-match" feature. `build_feature_frame` was
+   generalized from a hardcoded `(Fixture, MatchResult)` pair to a generic
+   second Silver record type so `elo` could reuse the same wiring the M4.5
+   feature sets already use, with no change to their own call sites.
+3. ADR-0010: canonical `Prediction` artifact (`fixture_id`, canonical
+   `runner`, `model_version`, `prediction_timestamp`, `predicted_probability`,
+   derived `fair_odds`, `confidence`, `feature_set`, `feature_set_version`),
+   plus the Nautilus mapping strategy and the signal-time odds policy.
+4. `integrations/nautilus/projection.py`, which maps Match Winner predictions
+   to deterministic `InstrumentId` values on a synthetic `SYNTH` venue, plus an
+   AST-based import guard that fails `make lint` if `nautilus_trader` is
+   imported outside `integrations/nautilus/`.
+5. `backtest/engine.py` v1, which evaluates a sequence of `Prediction` objects
+   against `MatchResult` outcomes and signal-time `OddsQuote` records, returns
+   Brier score, log loss, and a 10-bin calibration curve, and marks any
+   prediction whose pre-prediction price is unavailable as
+   `price_unavailable` while still including it in probability-only metrics.
 
-**Not yet delivered: the Elo *model*, `integrations/nautilus/`, and the
-backtest engine.** What exists is the rating *feature*, not a fitted Elo
-model producing match-outcome probabilities, and nothing in
-`integrations/`, `backtest/`, or ADR-0002/ADR-0007's machine-enforced
-boundary has been touched. `docs/ROADMAP.md`'s own rule 2 — no milestone
-implements functionality scoped to a later one — means Poisson/Dixon-Coles
-(M6) are explicitly not pulled forward to fill this gap either.
+`make check` clean after each commit; 100% coverage on `core/predictions.py`,
+`integrations/nautilus/projection.py`, and the M5 parts of the feature-store
+and provider layers; 93% coverage on `backtest/engine.py`.
 
 ### M6 — Poisson & Dixon-Coles Models
 
