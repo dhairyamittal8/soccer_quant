@@ -4,6 +4,7 @@ definition registry. See docs/ARCHITECTURE.md §5.6.
 
 from __future__ import annotations
 
+from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
 from soccer_quant.data.feature_store.ports import (
     FeatureFrame,
     FeatureRow,
@@ -19,6 +20,7 @@ from soccer_quant.data.feature_store.registry import (
 from soccer_quant.data.feature_store.snapshot import collect_lineage, publish_snapshot
 
 __all__ = [
+    "DuckDbParquetFeatureStore",
     "FeatureDefinition",
     "FeatureDefinitionRepository",
     "FeatureFrame",
