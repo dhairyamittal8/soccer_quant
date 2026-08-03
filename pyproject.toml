@@ -14,8 +14,12 @@ authors = [{ name = "rohil", email = "rohil@ercindia.com" }]
 # avoiding work against APIs/libraries we haven't yet validated a real need
 # for.
 dependencies = [
+  "duckdb>=1.1,<2",
+  "httpx>=0.27,<1",
+  "psycopg[binary]>=3.2,<4",
   "pydantic>=2.9,<3",
   "pydantic-settings[yaml]>=2.6,<3",
+  "pytz>=2024.1",  # duckdb's Python client requires it for TIMESTAMPTZ parameter binding
   "structlog>=24.4,<25",
 ]
 
@@ -147,6 +151,9 @@ testpaths = ["tests"]
 # makes the test suite's ability to import `soccer_quant` not depend on
 # that mechanism working at all.
 pythonpath = ["src"]
+markers = [
+  "integration: requires a live external service (e.g. Postgres) rather than an in-memory or filesystem fake",
+]
 
 [tool.coverage.run]
 source = ["src/soccer_quant"]
