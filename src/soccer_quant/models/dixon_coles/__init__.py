@@ -1,10 +1,24 @@
 """Bivariate Poisson with low-score correlation and time-decay weighting.
 
-Intentionally empty in Milestone 1 (scaffolding only, per the project's
-incremental-delivery rule in docs/ROADMAP.md) — populated starting in
-Milestone 6.
+See `model.py` for the tau correction, the time-decay weighting, and the MLE
+parameter estimation, and `docs/ARCHITECTURE.md` §6 for this model's role as
+"the standard academic baseline for football match modeling."
 """
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from soccer_quant.models.dixon_coles.model import (
+    DEFAULT_XI,
+    DixonColesParameters,
+    fit,
+    tau,
+    time_decay_weight,
+)
+
+__all__ = [
+    "DEFAULT_XI",
+    "DixonColesParameters",
+    "fit",
+    "tau",
+    "time_decay_weight",
+]

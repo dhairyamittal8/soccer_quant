@@ -21,6 +21,7 @@ dependencies = [
   "pydantic>=2.9,<3",
   "pydantic-settings[yaml]>=2.6,<3",
   "pytz>=2024.1",  # duckdb's Python client requires it for TIMESTAMPTZ parameter binding
+  "scipy>=1.13,<2",  # Dixon-Coles MLE parameter estimation (M6 commit 2)
   "structlog>=24.4,<25",
 ]
 
@@ -32,6 +33,7 @@ dev = [
   "pytest>=8.3,<9",
   "pytest-cov>=6.0,<7",
   "pre-commit>=4.0,<5",
+  "scipy-stubs>=1.18.0.1",
 ]
 
 [build-system]
