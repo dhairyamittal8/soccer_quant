@@ -17,6 +17,15 @@ Generic in the second repository's record type — `MatchResult` for
 both repositories at the same `as_of`, validate the computed columns, skip
 entities with nothing computable) does not depend on which second entity
 type a transform reads.
+
+`assemble_feature_frame` is the part of that wiring that does not depend on
+*how many* point-in-time views a transform needs, only on being handed one
+already-bound per-entity callable — factored out (M7) so `xg_form.py`,
+which reads two secondary Silver types at once and so cannot use
+`build_feature_frame`'s one-`Fixture`-plus-one-other generic, can still
+share the register/loop/validate/assemble logic instead of duplicating it.
+`build_feature_frame` itself is unchanged behaviourally; it now simply
+delegates to this.
 """
 
 from __future__ import annotations
@@ -52,6 +61,51 @@ a team with no finished matches in its history yet, or a fixture whose
 teams have no rating history yet.
 """
 
+type EntityFeatureTransform = Callable[[CanonicalId], Mapping[str, FeatureValue] | None]
+"""A per-entity transform already bound to whatever point-in-time view(s)
+it reads — the shape `assemble_feature_frame` needs, regardless of how many
+secondary Silver types the caller's own transform reads."""
+
+
+def assemble_feature_frame(
+    definition: FeatureDefinition,
+    compute_one: EntityFeatureTransform,
+    *,
+    definitions: FeatureDefinitionRepository,
+    entity_ids: Sequence[CanonicalId],
+    as_of: UtcDatetime,
+) -> FeatureFrame:
+    """Register `definition`, compute `compute_one` for each entity, and
+    return the assembled `FeatureFrame`.
+
+    `definitions.register` is idempotent (`FeatureDefinitionRepository
+    .register`'s own contract), so calling this repeatedly with the same
+    `definition` — the normal shape of a scheduled rebuild — registers it
+    once and is a no-op thereafter.
+
+    Callers that read exactly one `Fixture` view plus one other Silver
+    repository should use `build_feature_frame` instead, which binds
+    `compute_one` for them; this lower-level function exists for callers
+    (currently only `xg_form.build_feature_frame`) whose own transform
+    needs a different set of point-in-time views.
+    """
+    definitions.register(definition)
+
+    rows = []
+    for entity_id in entity_ids:
+        values = compute_one(entity_id)
+        if values is None:
+            continue
+        validate_frame_columns(definition, values.keys())
+        rows.append(FeatureRow(entity_id=entity_id, values=values))
+
+    return FeatureFrame(
+        feature_set=definition.name,
+        feature_set_version=definition.version,
+        as_of=as_of,
+        rows=tuple(rows),
+    )
+
 
 def build_feature_frame[
     SecondaryT: CanonicalRecord
@@ -65,30 +119,18 @@ def build_feature_frame[
     entity_ids: Sequence[CanonicalId],
     as_of: UtcDatetime,
 ) -> FeatureFrame:
-    """Register `definition`, compute `compute` for each entity, and return
-    the assembled `FeatureFrame`.
-
-    `definitions.register` is idempotent (`FeatureDefinitionRepository
-    .register`'s own contract), so calling this repeatedly with the same
-    `definition` — the normal shape of a scheduled rebuild — registers it
-    once and is a no-op thereafter.
+    """Register `definition`, compute `compute` for each entity (via a
+    point-in-time view of `Fixture` and one of `results`), and return the
+    assembled `FeatureFrame`. See `assemble_feature_frame` for the
+    underlying wiring.
     """
-    definitions.register(definition)
-
     fixture_view = PointInTimeView(fixtures, as_of)
     result_view = PointInTimeView(results, as_of)
 
-    rows = []
-    for entity_id in entity_ids:
-        values = compute(fixture_view, result_view, entity_id)
-        if values is None:
-            continue
-        validate_frame_columns(definition, values.keys())
-        rows.append(FeatureRow(entity_id=entity_id, values=values))
-
-    return FeatureFrame(
-        feature_set=definition.name,
-        feature_set_version=definition.version,
+    return assemble_feature_frame(
+        definition,
+        lambda entity_id: compute(fixture_view, result_view, entity_id),
+        definitions=definitions,
+        entity_ids=entity_ids,
         as_of=as_of,
-        rows=tuple(rows),
     )

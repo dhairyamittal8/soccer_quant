@@ -7,16 +7,15 @@ set needs two secondary Silver record types at once — `MatchTeamStats` for
 xG/xGA and `MatchResult` for the actual goals the efficiency features
 compare against — which `build.build_feature_frame`'s generic (one
 `Fixture` view plus exactly one other) cannot express. Rather than widen
-that shared generic for one feature set, this module wires its own
-point-in-time views and its own `build_feature_frame`, reusing every other
-Feature Store primitive (`PointInTimeView`, `FeatureDefinition`,
-`FeatureDefinitionRepository`, `FeatureFrame`/`FeatureRow`,
-`validate_frame_columns`) exactly as-is — no protocol changed, nothing new
-shared. No `Fixture` view is needed at all: `MatchTeamStats` already
-carries `kickoff_utc`, `is_home`, and `fixture_id` denormalized on itself
-(per its own docstring, "so a row is interpretable on its own"), so the
-join this feature set needs is `MatchTeamStats` + `MatchResult` only, on
-`fixture_id`.
+that shared generic for one feature set, this module builds its own
+point-in-time views and hands them to `build.assemble_feature_frame` — the
+same register/loop/validate/assemble wiring `build_feature_frame` itself
+now delegates to — so nothing about how a `FeatureFrame` gets assembled is
+duplicated here. No `Fixture` view is needed at all: `MatchTeamStats`
+already carries `kickoff_utc`, `is_home`, and `fixture_id` denormalized on
+itself (per its own docstring, "so a row is interpretable on its own"), so
+the join this feature set needs is `MatchTeamStats` + `MatchResult` only,
+on `fixture_id`.
 """
 
 from __future__ import annotations
@@ -27,17 +26,9 @@ from datetime import UTC, datetime
 
 from soccer_quant.core.identifiers import CanonicalId, EntityType, derive_canonical_id
 from soccer_quant.core.types import UtcDatetime
-from soccer_quant.data.feature_store.ports import (
-    FeatureFrame,
-    FeatureRow,
-    FeatureValue,
-    PointInTimeView,
-)
-from soccer_quant.data.feature_store.registry import (
-    FeatureDefinition,
-    FeatureDefinitionRepository,
-    validate_frame_columns,
-)
+from soccer_quant.data.feature_store.features.build import assemble_feature_frame
+from soccer_quant.data.feature_store.ports import FeatureFrame, FeatureValue, PointInTimeView
+from soccer_quant.data.feature_store.registry import FeatureDefinition, FeatureDefinitionRepository
 from soccer_quant.data.schemas.fixture import MatchResult
 from soccer_quant.data.schemas.observations import MatchTeamStats
 from soccer_quant.data.storage.ports import RecordRepository
@@ -255,30 +246,19 @@ def build_feature_frame(
     as_of: UtcDatetime,
 ) -> FeatureFrame:
     """Register `DEFINITION`, compute `compute` for each entity, and return
-    the assembled `FeatureFrame` — this feature set's own build wiring (see
-    the module docstring for why it does not use `build.build_feature_frame`).
-
-    `definitions.register` is idempotent
-    (`FeatureDefinitionRepository.register`'s own contract), so calling this
-    repeatedly with the unchanged `DEFINITION` registers it once and is a
-    no-op thereafter, exactly as `build.build_feature_frame` behaves.
+    the assembled `FeatureFrame` — this feature set's own point-in-time
+    views (see the module docstring for why it needs two secondary Silver
+    types `build.build_feature_frame` cannot express), handed to the same
+    shared register/loop/validate/assemble wiring every other feature
+    module uses via `build.assemble_feature_frame`.
     """
-    definitions.register(DEFINITION)
-
     stats_view = PointInTimeView(stats, as_of)
     result_view = PointInTimeView(results, as_of)
 
-    rows = []
-    for entity_id in entity_ids:
-        values = compute(stats_view, result_view, entity_id)
-        if values is None:
-            continue
-        validate_frame_columns(DEFINITION, values.keys())
-        rows.append(FeatureRow(entity_id=entity_id, values=values))
-
-    return FeatureFrame(
-        feature_set=DEFINITION.name,
-        feature_set_version=DEFINITION.version,
+    return assemble_feature_frame(
+        DEFINITION,
+        lambda entity_id: compute(stats_view, result_view, entity_id),
+        definitions=definitions,
+        entity_ids=entity_ids,
         as_of=as_of,
-        rows=tuple(rows),
     )
