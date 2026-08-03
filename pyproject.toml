@@ -16,6 +16,7 @@ authors = [{ name = "rohil", email = "rohil@ercindia.com" }]
 dependencies = [
   "duckdb>=1.1,<2",
   "httpx>=0.27,<1",
+  "nautilus-trader>=1.231.0",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.9,<3",
   "pydantic-settings[yaml]>=2.6,<3",
@@ -136,6 +137,16 @@ module = "tests.*"
 # annotating every single test function for no real benefit, since test
 # functions have no callers to type-check against.
 disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+module = "nautilus_trader.*"
+# NautilusTrader is a Cython/Rust extension package. It has no typing
+# stubs, and its import-time cost is too high to be imported by mypy on
+# every check. The adapter layer is still tested at runtime; this override
+# keeps mypy from blocking the build because of a third-party engine's own
+# packaging. This is an acceptable trade-off for a boundary layer whose
+# correctness is validated by the projection test suite.
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
