@@ -22,8 +22,13 @@ and production-quality engineering throughout. See:
 Milestones 1 (project scaffolding), 2 (core domain types and canonical
 schemas), and 3 (first real data provider — football-data.co.uk — plus
 DuckDB+Parquet/PostgreSQL storage and the bronze→silver ingestion
-pipeline for the Premier League) are complete. No feature store, models,
-pricing, or risk logic exists yet by design; see the roadmap.
+pipeline for the Premier League) are complete. Milestone 4's feature
+store infrastructure (point-in-time retrieval, snapshot/lineage
+publishing, the feature definition registry, and a DuckDB+Parquet Gold
+backend) is built and tested end-to-end, but its initial concrete
+feature set (recent form, rest days, home/away splits) is not yet
+implemented — see the roadmap. No models, pricing, or risk logic exists
+yet by design.
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the

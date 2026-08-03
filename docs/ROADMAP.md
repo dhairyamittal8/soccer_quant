@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v4 — Milestone 1 complete, Milestone 2 complete, Milestone 3 complete, Milestone 4 next
+Status: v5 — Milestones 1-3 complete, Milestone 4 infrastructure complete (initial feature set outstanding), Milestone 5 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -101,13 +101,36 @@ ingest entrypoint was built either: neither this document nor any ADR
 requires one for M3 completion, and `pipelines/` is scoped to be
 "populated incrementally from Milestone 3 onward," not by its end.
 
-### M4 — Feature Store (Point-in-Time Correct)
+### M4 — Feature Store (Point-in-Time Correct) *(infrastructure complete; initial feature set outstanding)*
 
 Feature definition registry and the `get_features(entity_ids, as_of)`
 retrieval API from ARCHITECTURE.md §5.6, including the no-lookahead
 enforcement and its dedicated test suite. Initial feature set: recent
 form, rest days, home/away splits — enough to support the Elo and
 Poisson baselines.
+
+Delivered as five commits: `FeatureStore`/`FeatureFrame`/`PointInTimeView`
+(§5.6's retrieval contract, and the primitive making its no-lookahead rule
+structural rather than conventional); idempotent Gold snapshot publishing
+and Bronze-query-based lineage; the `FeatureDefinition`/
+`FeatureDefinitionRepository` registry, mirroring `DatasetVersion`'s
+immutable-once-registered contract; the `DuckDbParquetFeatureStore` Gold
+backend, partitioned by `feature_set/feature_set_version`; and an
+end-to-end integration test against the real DuckDB+Parquet backends,
+which surfaced and fixed a real idempotency bug in snapshot republishing.
+`make check` clean; 100% coverage on every module this milestone touches.
+See ADR-0009 for the three scope decisions §5.6 and §5.5 left open that
+this milestone had to resolve: one store per feature definition, Gold's
+partition scheme, and lineage-by-query rather than a stored row-level link.
+
+**Not delivered: the initial feature set itself** (recent form, rest
+days, home/away splits). This milestone built the store infrastructure
+and proved it end-to-end with one trivial test-only transform
+(`ports.py`/ADR-0009's milestone note); the real football feature
+transforms this document calls for remain outstanding and are needed
+before M5's Elo/Poisson baselines have anything real to train on. No
+`SecretsProvider` or CLI dependency here — this gap is purely the
+feature-computation logic itself.
 
 ### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1
 

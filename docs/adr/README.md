@@ -18,3 +18,4 @@ while implementing a milestone must be captured here *before* the code merges.
 | [0006](0006-secrets-interface.md) | Pluggable secrets interface, environment variables for local development | Accepted |
 | [0007](0007-gold-is-canonical.md) | Gold is the canonical dataset; Nautilus data types are a derived projection | Accepted |
 | [0008](0008-single-dataset-parameterised-provider-port.md) | One dataset-parameterised provider port, not one Protocol per domain | Accepted |
+| [0009](0009-feature-store-scope-and-gold-storage.md) | Feature store scoped per definition; Gold partitioned by feature set; lineage by query | Accepted |
