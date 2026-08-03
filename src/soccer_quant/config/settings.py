@@ -106,6 +106,14 @@ class StorageSettings(BaseModel):
         """Point-in-time joined, model-ready feature tables. See docs/ARCHITECTURE.md §5.5."""
         return self.data_root / "gold"
 
+    @property
+    def quarantine_dir(self) -> Path:
+        """Candidates that failed boundary validation. Not one of the three
+        medallion zones, but kept alongside them under the same root for the
+        same reason: it moves with bronze/silver/gold rather than drifting to
+        an independently configured location."""
+        return self.data_root / "quarantine"
+
 
 class Settings(BaseSettings):
     """Root application configuration, assembled from the layered sources above."""
