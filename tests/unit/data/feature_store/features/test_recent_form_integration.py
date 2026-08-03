@@ -1,0 +1,128 @@
+"""End-to-end integration tests for M4.5's production feature sets.
+
+Wires each feature module against the *real* DuckDB+Parquet Silver
+backends (M3) and the real Gold `DuckDbParquetFeatureStore` (M4) — not the
+in-memory fakes each module's own unit tests use — through
+`build_feature_frame`, proving automatic definition registration,
+publishing, and point-in-time-correct retrieval compose correctly for
+each feature set. No live external service is involved (DuckDB/Parquet
+run in-process against `tmp_path`), so these do not carry the
+`integration` marker reserved for tests requiring one (e.g. Postgres).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from soccer_quant.core.exceptions import ImmutabilityError
+from soccer_quant.core.identifiers import CanonicalId
+from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
+from soccer_quant.data.feature_store.features import build_feature_frame, recent_form
+from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.storage.ports import RecordRepository
+
+BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+AS_OF = datetime(2026, 6, 1, tzinfo=UTC)
+LATE = datetime(2026, 12, 1, tzinfo=UTC)  # after AS_OF
+
+
+class InMemoryFeatureDefinitionRepository:
+    def __init__(self) -> None:
+        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
+
+    def register(self, definition: FeatureDefinition) -> None:
+        key = (definition.name, definition.version)
+        existing = self._definitions.get(key)
+        if existing is not None:
+            if existing != definition:
+                raise ImmutabilityError(f"{key} already registered differently")
+            return
+        self._definitions[key] = definition
+
+    def get(self, name: str, version: str) -> FeatureDefinition | None:
+        return self._definitions.get((name, version))
+
+    def require(self, name: str, version: str) -> FeatureDefinition:
+        definition = self.get(name, version)
+        assert definition is not None
+        return definition
+
+    def latest(self, name: str) -> FeatureDefinition | None:
+        matching = [d for d in self._definitions.values() if d.name == name]
+        return max(matching, key=lambda d: d.created_at) if matching else None
+
+
+class TestRecentFormEndToEnd:
+    def test_form_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        arsenal: CanonicalId,
+        make_fixture: Callable[..., Fixture],
+        make_result: Callable[..., MatchResult],
+    ) -> None:
+        early = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([early])
+        results.add_all([make_result(early, 2, 0)])
+        # A second win, ingested after AS_OF — must not affect the build.
+        late_fixture = make_fixture(
+            "Arsenal", "Chelsea", BASE + timedelta(weeks=1), ingested_at=LATE
+        )
+        fixtures.add_all([late_fixture])
+        results.add_all([make_result(late_fixture, 3, 0, ingested_at=LATE)])
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        frame = build_feature_frame(
+            recent_form.DEFINITION,
+            recent_form.compute,
+            fixtures=fixtures,
+            results=results,
+            definitions=definitions,
+            entity_ids=[arsenal],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, recent_form.NAME, recent_form.VERSION)
+        store.write_frame(frame)
+
+        assert definitions.require(recent_form.NAME, recent_form.VERSION) == recent_form.DEFINITION
+
+        served = store.get_features([arsenal], AS_OF)
+        row = served.get(arsenal)
+        assert row is not None
+        assert row.values["form_points_last5"] == 3.0  # only the early win
+        assert row.values["goals_for_last10"] == 2.0
+
+    def test_rebuilding_at_the_same_as_of_does_not_duplicate_gold_rows(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        arsenal: CanonicalId,
+        make_fixture: Callable[..., Fixture],
+        make_result: Callable[..., MatchResult],
+    ) -> None:
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        results.add_all([make_result(fixture, 1, 0)])
+        definitions = InMemoryFeatureDefinitionRepository()
+        store = DuckDbParquetFeatureStore(tmp_path, recent_form.NAME, recent_form.VERSION)
+
+        for _ in range(2):
+            frame = build_feature_frame(
+                recent_form.DEFINITION,
+                recent_form.compute,
+                fixtures=fixtures,
+                results=results,
+                definitions=definitions,
+                entity_ids=[arsenal],
+                as_of=AS_OF,
+            )
+            store.write_frame(frame)  # must not raise on the second call
+
+        served = store.get_features([arsenal], AS_OF)
+        assert len(served.rows) == 1

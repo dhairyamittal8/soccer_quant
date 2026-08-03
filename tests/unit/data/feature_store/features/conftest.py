@@ -1,0 +1,164 @@
+"""Shared fixtures for the feature_store.features test suite.
+
+Scoped to this subdirectory rather than the root conftest: every test file
+here needs the same in-memory `RecordRepository` fake and the same
+`Fixture`/`MatchResult` builders, since they all exercise the same
+Fixture+MatchResult join (`match_history.team_match_history`).
+
+Test directories have no `__init__.py` (root conftest's own docstring), so
+a test module cannot import this file by dotted path — everything a test
+file needs from here is exposed as a fixture, including the builder
+*functions* (`make_fixture`/`make_result`), via the standard
+factory-as-fixture pattern, rather than as plain module-level names.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime
+
+import pytest
+
+from soccer_quant.core.identifiers import CanonicalId, EntityType, derive_canonical_id
+from soccer_quant.core.types import MatchStatus, Score
+from soccer_quant.data.schemas.envelope import CanonicalRecord, SourceRef
+from soccer_quant.data.schemas.fixture import Fixture, MatchResult
+from soccer_quant.data.storage.ports import RecordRepository
+
+PROVIDER_ID = "fake_provider"
+COMPETITION_ID = derive_canonical_id(EntityType.COMPETITION, "Test League", "TST")
+SEASON_ID = derive_canonical_id(EntityType.SEASON, COMPETITION_ID, "2025-2026")
+
+
+class InMemoryRecordRepository[RecordT: CanonicalRecord]:
+    """A minimal `RecordRepository[RecordT]` — no bitemporal conflict
+    checks, since these tests only ever write each fixture/result once.
+    """
+
+    def __init__(self) -> None:
+        self._records: list[RecordT] = []
+
+    def add_all(self, records: Iterable[RecordT]) -> int:
+        added = list(records)
+        self._records.extend(added)
+        return len(added)
+
+    def get(self, canonical_id: CanonicalId, *, known_at: datetime | None = None) -> RecordT | None:
+        candidates = [
+            r
+            for r in self._records
+            if r.canonical_id == canonical_id and (known_at is None or r.ingested_at <= known_at)
+        ]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda r: (r.record_version, r.ingested_at))
+
+    def require(self, canonical_id: CanonicalId, *, known_at: datetime | None = None) -> RecordT:
+        record = self.get(canonical_id, known_at=known_at)
+        assert record is not None
+        return record
+
+    def iter_records(self, *, known_at: datetime | None = None) -> Iterator[RecordT]:
+        seen: set[CanonicalId] = set()
+        for record in sorted(self._records, key=lambda r: r.ingested_at, reverse=True):
+            if known_at is not None and record.ingested_at > known_at:
+                continue
+            if record.canonical_id in seen:
+                continue
+            seen.add(record.canonical_id)
+            yield record
+
+
+def _team_id(name: str) -> CanonicalId:
+    return derive_canonical_id(EntityType.TEAM, name)
+
+
+@pytest.fixture
+def fixtures() -> RecordRepository[Fixture]:
+    return InMemoryRecordRepository[Fixture]()
+
+
+@pytest.fixture
+def results() -> RecordRepository[MatchResult]:
+    return InMemoryRecordRepository[MatchResult]()
+
+
+@pytest.fixture
+def arsenal() -> CanonicalId:
+    return _team_id("Arsenal")
+
+
+@pytest.fixture
+def chelsea() -> CanonicalId:
+    return _team_id("Chelsea")
+
+
+@pytest.fixture
+def liverpool() -> CanonicalId:
+    return _team_id("Liverpool")
+
+
+@pytest.fixture
+def team_id() -> Callable[[str], CanonicalId]:
+    return _team_id
+
+
+@pytest.fixture
+def make_fixture() -> Callable[..., Fixture]:
+    def _make(
+        home: str,
+        away: str,
+        kickoff_utc: datetime,
+        *,
+        ingested_at: datetime | None = None,
+        status: MatchStatus = MatchStatus.FINISHED,
+        venue_id: CanonicalId | None = None,
+    ) -> Fixture:
+        return Fixture(
+            competition_id=COMPETITION_ID,
+            season_id=SEASON_ID,
+            home_team_id=_team_id(home),
+            away_team_id=_team_id(away),
+            venue_id=venue_id,
+            kickoff_utc=kickoff_utc,
+            status=status,
+            ingested_at=ingested_at or kickoff_utc,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=f"{home}-{away}-{kickoff_utc.date()}",
+                    retrieved_at=ingested_at or kickoff_utc,
+                ),
+            ),
+        )
+
+    return _make
+
+
+@pytest.fixture
+def make_result() -> Callable[..., MatchResult]:
+    def _make(
+        fixture: Fixture,
+        home_goals: int,
+        away_goals: int,
+        *,
+        ingested_at: datetime | None = None,
+        status: MatchStatus = MatchStatus.FINISHED,
+    ) -> MatchResult:
+        when = ingested_at or fixture.kickoff_utc
+        return MatchResult(
+            fixture_id=fixture.canonical_id,
+            kickoff_utc=fixture.kickoff_utc,
+            full_time=Score(home=home_goals, away=away_goals),
+            status=status,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=str(fixture.canonical_id),
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
