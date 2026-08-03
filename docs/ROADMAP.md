@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v6 — Milestones 1-4 complete, Milestone 5 next
+Status: v7 — Milestones 1-4 complete, Milestone 5 in progress (Elo rating provider and features delivered; Nautilus integration and backtest engine v1 outstanding)
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -138,7 +138,7 @@ DuckDB+Parquet Gold backend. `make check` clean; 100% coverage on every
 module this work touches. This is the feature set M5's Elo/Poisson
 baselines train on.
 
-### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1
+### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1 *(in progress: rating provider and features delivered)*
 
 Elo model implementation, plus the first version of the backtest engine.
 
@@ -153,6 +153,28 @@ odds (`ARCHITECTURE.md` §8.6), and report Brier score, log loss, and
 calibration curves. This is the harness every later model is judged against.
 
 Markets: 1X2 only. Over/Under and BTTS arrive with the goals models in M6.
+
+**Delivered so far, as two commits:** `ClubEloProvider`, a `DataProvider`
+adapter serving `TEAM_RATING` from ClubElo's free per-club Elo history
+endpoint, reusing the existing generic `ingest()` Bronze→Silver pipeline
+and `RecordRepository[TeamRating]` with no new ingestion code; and
+`elo_ratings v1`, a fixture-scoped Feature Store definition (`home_elo`,
+`away_elo`, `elo_diff`, and each side's 5-period rating trend) that
+excludes any rating whose validity period starts on or after a fixture's
+own kickoff day, so a same-day ClubElo recomputation cannot leak that
+match's own result into a "pre-match" feature. `build_feature_frame` was
+generalized from a hardcoded `(Fixture, MatchResult)` pair to a generic
+second Silver record type so `elo` could reuse the same wiring the M4.5
+feature sets already use, with no change to their own call sites. `make
+check` clean; 100% coverage on every module this work touches.
+
+**Not yet delivered: the Elo *model*, `integrations/nautilus/`, and the
+backtest engine.** What exists is the rating *feature*, not a fitted Elo
+model producing match-outcome probabilities, and nothing in
+`integrations/`, `backtest/`, or ADR-0002/ADR-0007's machine-enforced
+boundary has been touched. `docs/ROADMAP.md`'s own rule 2 — no milestone
+implements functionality scoped to a later one — means Poisson/Dixon-Coles
+(M6) are explicitly not pulled forward to fill this gap either.
 
 ### M6 — Poisson & Dixon-Coles Models
 
