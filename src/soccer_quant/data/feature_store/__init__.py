@@ -11,9 +11,16 @@ from soccer_quant.data.feature_store.ports import (
     FeatureValue,
     PointInTimeView,
 )
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinition,
+    FeatureDefinitionRepository,
+    validate_frame_columns,
+)
 from soccer_quant.data.feature_store.snapshot import collect_lineage, publish_snapshot
 
 __all__ = [
+    "FeatureDefinition",
+    "FeatureDefinitionRepository",
     "FeatureFrame",
     "FeatureRow",
     "FeatureStore",
@@ -21,4 +28,5 @@ __all__ = [
     "PointInTimeView",
     "collect_lineage",
     "publish_snapshot",
+    "validate_frame_columns",
 ]
