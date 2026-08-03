@@ -29,6 +29,7 @@ from uuid import uuid4
 
 import duckdb
 
+from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.core.types import UtcDatetime
 from soccer_quant.data.feature_store.ports import FeatureFrame, FeatureRow
@@ -68,6 +69,18 @@ def _read_parquet(directory: Path) -> list[tuple[Any, ...]]:
         ).fetchall()
 
 
+def _row_set(rows: Sequence[tuple[Any, ...]]) -> frozenset[tuple[str, Any, str]]:
+    """Content-only view of stored rows, for the idempotency check in `write_frame`.
+
+    `values_json` is written with `sort_keys=True`, so two rows encoding the
+    same feature values always compare equal here regardless of the
+    dict-insertion order the transform that produced them happened to use.
+    """
+    return frozenset(
+        (str(entity_id), as_of, str(values_json)) for entity_id, as_of, values_json in rows
+    )
+
+
 class DuckDbParquetFeatureStore:
     """`FeatureStore` for one `(feature_set, feature_set_version)`, over Parquet.
 
@@ -85,11 +98,24 @@ class DuckDbParquetFeatureStore:
     def write_frame(self, frame: FeatureFrame) -> None:
         """Publish one immutable snapshot of this store's feature set.
 
+        Idempotent per `as_of`, matching `publish_snapshot` and every write
+        path elsewhere in this system: rebuilding at an `as_of` already
+        published is a routine re-run (a scheduled job re-computing the
+        current snapshot, say), not a new fact, and appending a duplicate
+        Parquet file for it would double-count every entity in a later
+        `get_features` read.
+
         Raises:
             ValueError: If `frame` belongs to a different
                 `(feature_set, feature_set_version)` than this store was
                 constructed for — writing it here would silently mix two
                 definitions' rows in one directory.
+            ImmutabilityError: If a snapshot already exists at `frame.as_of`
+                with different rows. Two builds claiming the same `as_of`
+                with different content means the input data or the
+                transform changed between them — a real conflict, not a
+                re-run, and one `write_frame` cannot silently resolve by
+                picking either side.
         """
         if (frame.feature_set, frame.feature_set_version) != (
             self._feature_set,
@@ -102,8 +128,17 @@ class DuckDbParquetFeatureStore:
         if not frame.rows:
             return
         rows = [
-            (str(row.entity_id), frame.as_of, json.dumps(dict(row.values))) for row in frame.rows
+            (str(row.entity_id), frame.as_of, json.dumps(dict(row.values), sort_keys=True))
+            for row in frame.rows
         ]
+        existing = [row for row in _read_parquet(self._dir) if row[1] == frame.as_of]
+        if existing:
+            if _row_set(existing) == _row_set(rows):
+                return
+            raise ImmutabilityError(
+                f"a snapshot of {self._feature_set!r} v{self._feature_set_version!r} at "
+                f"{frame.as_of} is already stored with different contents"
+            )
         _write_parquet(self._dir, rows)
 
     def get_features(self, entity_ids: Sequence[CanonicalId], as_of: UtcDatetime) -> FeatureFrame:

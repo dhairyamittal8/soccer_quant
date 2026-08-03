@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import EntityType, derive_canonical_id
 from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
 from soccer_quant.data.feature_store.ports import FeatureFrame, FeatureRow
@@ -79,6 +80,45 @@ class TestWriteAndReadRoundTrip:
         store.write_frame(FeatureFrame(feature_set="rest_days", feature_set_version="v1", as_of=T0))
 
         assert store.get_features([ARSENAL], T0).rows == ()
+
+
+class TestRepublishingAtTheSameAsOf:
+    def test_republishing_identical_rows_is_a_no_op(self, tmp_path: Path) -> None:
+        store = _store(tmp_path)
+        frame = FeatureFrame(
+            feature_set="rest_days",
+            feature_set_version="v1",
+            as_of=T0,
+            rows=(FeatureRow(entity_id=ARSENAL, values={"rest_days": 3.0}),),
+        )
+
+        store.write_frame(frame)
+        store.write_frame(frame)  # a routine re-run must not duplicate rows
+
+        assert len(store.get_features([ARSENAL], T0).rows) == 1
+
+    def test_republishing_different_content_at_the_same_as_of_is_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        store = _store(tmp_path)
+        store.write_frame(
+            FeatureFrame(
+                feature_set="rest_days",
+                feature_set_version="v1",
+                as_of=T0,
+                rows=(FeatureRow(entity_id=ARSENAL, values={"rest_days": 3.0}),),
+            )
+        )
+
+        with pytest.raises(ImmutabilityError):
+            store.write_frame(
+                FeatureFrame(
+                    feature_set="rest_days",
+                    feature_set_version="v1",
+                    as_of=T0,
+                    rows=(FeatureRow(entity_id=ARSENAL, values={"rest_days": 4.0}),),
+                )
+            )
 
 
 class TestPointInTimeReads:
