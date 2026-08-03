@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v3 — Milestone 1 complete, Milestone 2 complete, Milestone 3 next
+Status: v4 — Milestone 1 complete, Milestone 2 complete, Milestone 3 complete, Milestone 4 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -67,7 +67,7 @@ write-conflict on routine re-fetch — see the merge commit for detail),
 plus three smaller API/hygiene gaps closed. `make check` clean; 100%
 coverage on every module this milestone touches.
 
-### M3 — First Real Data Provider & Bronze→Silver Ingestion
+### M3 — First Real Data Provider & Bronze→Silver Ingestion *(complete)*
 
 Evaluate and select one historical-results provider and one odds
 provider. Implement their adapters against the M2 Protocols. Build the
@@ -79,6 +79,27 @@ consumer.
 
 Expect the M2 Protocols to be revised here — that is what
 `ARCHITECTURE.md` §8.2 predicts, and a revision is a success, not a defect.
+
+Delivered as five commits: dependencies; the shared HTTP transport
+layer; the football-data.co.uk adapter, serving both the
+historical-results and odds provider roles from one object per
+ADR-0008 (Premier League match results and multi-bookmaker historical
+odds); the DuckDB+Parquet and PostgreSQL storage backends (ADR-0005);
+and the bronze-to-silver ingestion pipeline. The M2 Protocols needed no
+revision — the chosen adapter validated the existing `DataProvider` and
+storage contracts as designed. `make check` clean; 100% coverage on
+every module this milestone touches except `PostgresDatasetVersionRepository`,
+which is exercised by a live-Postgres `integration`-marked suite rather
+than unit coverage.
+
+`SecretsProvider` (ADR-0006) did not land: football-data.co.uk requires
+no credential, so there is still no real consumer to design the
+interface against. ADR-0006 already conditions its introduction on one
+existing, so this is deferred rather than a gap — revisit with the
+first provider or database credential M4+ actually needs. No CLI
+ingest entrypoint was built either: neither this document nor any ADR
+requires one for M3 completion, and `pipelines/` is scoped to be
+"populated incrementally from Milestone 3 onward," not by its end.
 
 ### M4 — Feature Store (Point-in-Time Correct)
 

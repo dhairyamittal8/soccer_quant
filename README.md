@@ -19,9 +19,11 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 (project scaffolding) and 2 (core domain types and canonical
-schemas — vocabulary and interfaces only) are complete. No data ingestion,
-models, pricing, or risk logic exists yet by design; see the roadmap.
+Milestones 1 (project scaffolding), 2 (core domain types and canonical
+schemas), and 3 (first real data provider — football-data.co.uk — plus
+DuckDB+Parquet/PostgreSQL storage and the bronze→silver ingestion
+pipeline for the Premier League) are complete. No feature store, models,
+pricing, or risk logic exists yet by design; see the roadmap.
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the
