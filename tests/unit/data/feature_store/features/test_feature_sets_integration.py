@@ -21,6 +21,7 @@ from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
 from soccer_quant.data.feature_store.features import (
     build_feature_frame,
+    home_away,
     recent_form,
     rest_and_scheduling,
 )
@@ -181,3 +182,47 @@ class TestRestAndSchedulingEndToEnd:
         expected_days = (AS_OF - early.kickoff_utc).total_seconds() / 86400.0
         assert row.values["days_since_previous_match"] == expected_days
         assert row.values["fixture_congestion_14d"] == 0.0
+
+
+class TestHomeAwayEndToEnd:
+    def test_form_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        arsenal: CanonicalId,
+        make_fixture: Callable[..., Fixture],
+        make_result: Callable[..., MatchResult],
+    ) -> None:
+        home_win = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([home_win])
+        results.add_all([make_result(home_win, 2, 0)])
+        # A second, better home win, ingested after AS_OF — must not affect the build.
+        late_fixture = make_fixture(
+            "Arsenal", "Chelsea", BASE + timedelta(weeks=1), ingested_at=LATE
+        )
+        fixtures.add_all([late_fixture])
+        results.add_all([make_result(late_fixture, 9, 0, ingested_at=LATE)])
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        frame = build_feature_frame(
+            home_away.DEFINITION,
+            home_away.compute,
+            fixtures=fixtures,
+            results=results,
+            definitions=definitions,
+            entity_ids=[arsenal],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, home_away.NAME, home_away.VERSION)
+        store.write_frame(frame)
+
+        assert definitions.require(home_away.NAME, home_away.VERSION) == home_away.DEFINITION
+
+        served = store.get_features([arsenal], AS_OF)
+        row = served.get(arsenal)
+        assert row is not None
+        assert row.values["home_ppg"] == 3.0  # only the early win
+        assert row.values["home_goals_for_avg"] == 2.0
+        assert row.values["away_ppg"] is None  # no away history at all

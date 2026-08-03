@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v5 — Milestones 1-3 complete, Milestone 4 infrastructure complete (initial feature set outstanding), Milestone 5 next
+Status: v6 — Milestones 1-4 complete, Milestone 5 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -101,7 +101,7 @@ ingest entrypoint was built either: neither this document nor any ADR
 requires one for M3 completion, and `pipelines/` is scoped to be
 "populated incrementally from Milestone 3 onward," not by its end.
 
-### M4 — Feature Store (Point-in-Time Correct) *(infrastructure complete; initial feature set outstanding)*
+### M4 — Feature Store (Point-in-Time Correct) *(complete)*
 
 Feature definition registry and the `get_features(entity_ids, as_of)`
 retrieval API from ARCHITECTURE.md §5.6, including the no-lookahead
@@ -123,14 +123,20 @@ See ADR-0009 for the three scope decisions §5.6 and §5.5 left open that
 this milestone had to resolve: one store per feature definition, Gold's
 partition scheme, and lineage-by-query rather than a stored row-level link.
 
-**Not delivered: the initial feature set itself** (recent form, rest
-days, home/away splits). This milestone built the store infrastructure
-and proved it end-to-end with one trivial test-only transform
-(`ports.py`/ADR-0009's milestone note); the real football feature
-transforms this document calls for remain outstanding and are needed
-before M5's Elo/Poisson baselines have anything real to train on. No
-`SecretsProvider` or CLI dependency here — this gap is purely the
-feature-computation logic itself.
+**M4.5 — the initial feature set** (recent form, rest days, home/away
+splits), delivered as three further commits on top of the infrastructure
+above: `recent_form` (rolling 5- and 10-match points and goal rates),
+`rest_and_scheduling` (days since last match, 14-day fixture congestion,
+home/away streak, travel flag), and `home_away` (home/away points-per-match
+and goals-for rate, plus the home-minus-away advantage on each) — each a
+`FeatureDefinition` registered against the M4 registry and computed
+through the shared `team_match_history`/`build_feature_frame` wiring in
+`feature_store/features/`. All three read Silver exclusively through
+`PointInTimeView`, so no-lookahead is structural, not incidental, and each
+has a unit suite plus an end-to-end integration test against the real
+DuckDB+Parquet Gold backend. `make check` clean; 100% coverage on every
+module this work touches. This is the feature set M5's Elo/Poisson
+baselines train on.
 
 ### M5 — Elo Baseline + Nautilus Integration + Backtest Engine v1
 
