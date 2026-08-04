@@ -5,8 +5,9 @@ here needs the same in-memory `RecordRepository` fake and the same
 `Fixture`/`MatchResult` builders, since they all exercise the same
 Fixture+MatchResult join (`match_history.team_match_history`).
 `test_elo.py` additionally needs a `TeamRating` builder, `test_xg_form.py`
-a `MatchTeamStats` builder, and `test_player_availability.py` a
-`PlayerAvailability` builder, sharing the same in-memory repository fake
+a `MatchTeamStats` builder, `test_player_availability.py` a
+`PlayerAvailability` builder, and `test_weather_impact.py` a
+`WeatherObservation` builder, sharing the same in-memory repository fake
 rather than a second one each.
 
 Test directories have no `__init__.py` (root conftest's own docstring), so
@@ -32,6 +33,7 @@ from soccer_quant.data.schemas.observations import (
     PlayerAvailability,
     PlayerAvailabilityStatus,
     TeamRating,
+    WeatherObservation,
 )
 from soccer_quant.data.storage.ports import RecordRepository
 
@@ -106,6 +108,11 @@ def stats() -> RecordRepository[MatchTeamStats]:
 @pytest.fixture
 def availability() -> RecordRepository[PlayerAvailability]:
     return InMemoryRecordRepository[PlayerAvailability]()
+
+
+@pytest.fixture
+def weather() -> RecordRepository[WeatherObservation]:
+    return InMemoryRecordRepository[WeatherObservation]()
 
 
 @pytest.fixture
@@ -284,6 +291,43 @@ def make_player_availability() -> Callable[..., PlayerAvailability]:
                 SourceRef(
                     provider_id=PROVIDER_ID,
                     provider_native_id=f"{player}-{as_of.isoformat()}",
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
+
+
+_TEST_VENUE_ID = derive_canonical_id(EntityType.VENUE, "Test Venue")
+
+
+@pytest.fixture
+def make_weather_observation() -> Callable[..., WeatherObservation]:
+    def _make(
+        fixture: Fixture,
+        observed_at: datetime,
+        *,
+        temperature_c: float | None = None,
+        wind_kph: float | None = None,
+        precipitation_mm: float | None = None,
+        humidity_pct: float | None = None,
+        ingested_at: datetime | None = None,
+    ) -> WeatherObservation:
+        when = ingested_at or observed_at
+        return WeatherObservation(
+            fixture_id=fixture.canonical_id,
+            venue_id=fixture.venue_id or _TEST_VENUE_ID,
+            observed_at=observed_at,
+            temperature_c=temperature_c,
+            wind_kph=wind_kph,
+            precipitation_mm=precipitation_mm,
+            humidity_pct=humidity_pct,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=f"{fixture.canonical_id}-{observed_at.isoformat()}",
                     retrieved_at=when,
                 ),
             ),

@@ -31,6 +31,7 @@ from soccer_quant.data.feature_store.features import (
     player_availability,
     recent_form,
     rest_and_scheduling,
+    weather_impact,
     xg_form,
 )
 from soccer_quant.data.feature_store.registry import FeatureDefinition
@@ -40,6 +41,7 @@ from soccer_quant.data.schemas.observations import (
     PlayerAvailability,
     PlayerAvailabilityStatus,
     TeamRating,
+    WeatherObservation,
 )
 from soccer_quant.data.storage.ports import RecordRepository
 
@@ -442,3 +444,53 @@ class TestPlayerAvailabilityEndToEnd:
         # ingested after AS_OF.
         assert row.values["players_injured"] == 1.0
         assert row.values["players_unavailable_total"] == 1.0
+
+
+class TestWeatherImpactEndToEnd:
+    def test_weather_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        weather: RecordRepository[WeatherObservation],
+        make_fixture: Callable[..., Fixture],
+        make_weather_observation: Callable[..., WeatherObservation],
+    ) -> None:
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        weather.add_all(
+            [
+                make_weather_observation(fixture, BASE, temperature_c=18.0, wind_kph=35.0),
+                # A later, unseen reading, ingested after AS_OF -- must not
+                # affect the build.
+                make_weather_observation(
+                    fixture, BASE, temperature_c=5.0, wind_kph=5.0, ingested_at=LATE
+                ),
+            ]
+        )
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        # weather_impact reuses build_feature_frame's existing Fixture-plus-
+        # one-other generic directly, same shape elo.py already uses.
+        frame = build_feature_frame(
+            weather_impact.DEFINITION,
+            weather_impact.compute,
+            fixtures=fixtures,
+            results=weather,
+            definitions=definitions,
+            entity_ids=[fixture.canonical_id],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, weather_impact.NAME, weather_impact.VERSION)
+        store.write_frame(frame)
+
+        assert (
+            definitions.require(weather_impact.NAME, weather_impact.VERSION)
+            == weather_impact.DEFINITION
+        )
+
+        served = store.get_features([fixture.canonical_id], AS_OF)
+        row = served.get(fixture.canonical_id)
+        assert row is not None
+        assert row.values["temperature_c"] == 18.0  # not the later, unseen 5.0
+        assert row.values["high_wind_flag"] is True
