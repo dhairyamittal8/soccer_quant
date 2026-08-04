@@ -1,10 +1,14 @@
-"""Bayesian hierarchical Poisson model with partial pooling across teams/leagues.
-
-Intentionally empty in Milestone 1 (scaffolding only, per the project's
-incremental-delivery rule in docs/ROADMAP.md) — populated starting in
-Milestone 8.
+"""Bayesian hierarchical Poisson model with partial pooling across teams,
+fit via PyMC. See `model.py` for the non-centered hierarchical
+parameterization, the MCMC fitting, and `docs/ARCHITECTURE.md` §6 and §8.4
+for this model's role addressing the small-sample problem.
 """
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from soccer_quant.models.bayesian.model import BayesianHierarchicalPoissonPosterior, fit
+
+__all__ = [
+    "BayesianHierarchicalPoissonPosterior",
+    "fit",
+]

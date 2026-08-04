@@ -17,9 +17,17 @@ dependencies = [
   "duckdb>=1.1,<2",
   "httpx>=0.27,<1",
   "nautilus-trader>=1.231.0",
+  # Pinned explicitly, and ahead of pymc/pytensor's own unpinned transitive
+  # requirement, because the unconstrained resolver's default pick
+  # (0.63.0b1, a pre-release) is incompatible with the numpy version it
+  # co-resolves with: pytensor's numba compile backend imports
+  # `numpy.row_stack`, an alias numpy 2.5 removed. >=0.65 co-resolves with
+  # a numpy that still has it.
+  "numba>=0.65,<1",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.9,<3",
   "pydantic-settings[yaml]>=2.6,<3",
+  "pymc>=6.2.0",  # Bayesian hierarchical Poisson MCMC fitting (M8 commit 1)
   "pytz>=2024.1",  # duckdb's Python client requires it for TIMESTAMPTZ parameter binding
   "scipy>=1.13,<2",  # Dixon-Coles MLE parameter estimation (M6 commit 2)
   "structlog>=24.4,<25",
@@ -148,6 +156,16 @@ module = "nautilus_trader.*"
 # keeps mypy from blocking the build because of a third-party engine's own
 # packaging. This is an acceptable trade-off for a boundary layer whose
 # correctness is validated by the projection test suite.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pymc.*", "pytensor.*", "arviz.*"]
+# Same trade-off as the nautilus_trader override above: pymc's MCMC engine
+# (pytensor's graph compiler, arviz's inference-data handling) ships no
+# typing stubs and pulls in a heavy, mostly-untyped scientific stack.
+# `models/bayesian/model.py` is still exercised at runtime by its own test
+# suite; this only stops mypy from blocking the build on a third-party
+# package's own typing gaps.
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
