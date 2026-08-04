@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v10 — Milestones 1-7 complete, Milestone 8 next
+Status: v11 — Milestones 1-8 complete, Milestone 9 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -352,12 +352,55 @@ signature changed, and no ADR was superseded. No CLI entrypoint or
 `make check` clean after each commit; 100% coverage on every module this
 milestone touches.
 
-### M8 — Bayesian Hierarchical Poisson
+### M8 — Bayesian Hierarchical Poisson *(complete)*
 
 Partial pooling across teams/leagues via PyMC, addressing the
 small-sample problem (ARCHITECTURE.md §8.4). Posterior-based
 uncertainty output, which is what eventually allows M12 to size from the
 posterior rather than from a point estimate (ADR-0004).
+
+**Delivered as two commits:**
+
+1. `models/bayesian`, the hierarchical Poisson itself: attack/defence
+   strength per team, non-centered (`attack[i] = attack_raw[i] *
+   attack_pool_sd`, the standard fix for the funnel-shaped posterior
+   geometry hierarchical models are prone to — Betancourt & Girolami 2013)
+   with the two pooling standard deviations estimated from data rather
+   than fixed, fit by PyMC's NUTS sampler. `BayesianHierarchicalPoissonPosterior`
+   keeps full posterior samples, not only summaries, so §6's stated reason
+   this model exists ("a full posterior... for fractional Kelly sizing")
+   is actually true of what `fit` returns; `expected_goals` still exposes
+   a posterior-mean point estimate so it composes with
+   `scoreline_matrix.build`/`models.evaluation` exactly like
+   `PoissonModel`/`DixonColesParameters`, and `expected_goals_samples` is
+   the uncertainty-aware counterpart for M12's future posterior-based
+   staking (ADR-0004) to consume without refitting. `fit` raises if too
+   large a fraction of post-tuning draws diverge, the MCMC analogue of
+   `dixon_coles.fit`'s optimizer `result.success` check. Pooling is across
+   teams within one fit, not yet across leagues — M3 scoped ingestion to a
+   single league, so there is no second league's data to pool against yet,
+   and the pooling hyperparameters are already estimated from data, so a
+   `league_id` grouping level can be added later without restructuring
+   this one. Validated (§8.5) by recovering the *direction and ranking* of
+   known ground-truth parameters from synthetic data, plus a dedicated
+   test proving the actual point of the milestone: a team with two matches
+   pools more strongly toward the shared mean than a team with a full
+   round-robin's worth of matches carrying the identical true signal.
+2. An integration test evaluating the fitted model through the same M5
+   backtest harness M6's four probability sources already share
+   (`models.evaluation.evaluate_match_winner_source`, unchanged), proving
+   `ARCHITECTURE.md` §6's "evaluated primarily on calibration... not
+   accuracy" requirement holds for this model too.
+
+Dependencies: `pymc>=6.2.0`, plus `numba>=0.65,<1` pinned explicitly and
+ahead of pytensor's own unpinned transitive requirement — the
+unconstrained resolver's default pick (a pre-release) was incompatible
+with the numpy version it co-resolved with. mypy override added for
+`pymc`/`pytensor`/`arviz`, matching the existing `nautilus_trader`
+precedent (no typing stubs; exercised at runtime by the model's own test
+suite instead).
+
+`make check` clean after each commit; 100% coverage on `models/bayesian/`.
 
 ### M9 — LightGBM Model
 

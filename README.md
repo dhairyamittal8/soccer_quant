@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 7 are complete: project scaffolding and canonical
+Milestones 1 through 8 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -33,12 +33,26 @@ artifact, a Nautilus catalog projection, and a signal-time backtest engine
 baseline and Dixon-Coles with time-decay weighting and the low-score
 correlation correction, a shared score-line probability matrix covering
 all four v1 markets, and calibration/evaluation against the bookmaker's
-own implied probabilities and an Elo baseline (M6); and the extended data
+own implied probabilities and an Elo baseline (M6); the extended data
 domains (M7) — Understat xG, Fantasy Premier League squad availability,
 Open-Meteo matchday weather, referee officiating statistics, and pre-match
 market odds, each with a provider adapter and a point-in-time-correct
-feature set. No pricing or risk logic exists yet by design — see the
-roadmap.
+feature set; and a Bayesian hierarchical Poisson model with partial
+pooling of team attack/defence strength across teams, fit via PyMC's NUTS
+sampler and validated against a fifth probability source through the same
+backtest harness M6's models share (M8). No pricing or risk logic exists
+yet by design — see the roadmap.
+
+The Bayesian model is the first in this platform to expose a full
+posterior rather than a point estimate: `expected_goals` returns the
+posterior-mean expected goals for a fixture, composing with
+`scoreline_matrix`/`models.evaluation` exactly like the Poisson and
+Dixon-Coles point estimates do, while `expected_goals_samples` exposes
+every posterior draw for a future posterior-based staking policy (M12,
+ADR-0004) to consume without refitting. Partial pooling — shrinking a
+team's fitted strength toward the league mean in proportion to how little
+its own data supports it — is what addresses the small-sample problem an
+early-season flat model has no way to mitigate (ARCHITECTURE.md §8.4).
 
 Every feature set is retrieved through the same point-in-time contract, so
 a feature computed "as of `T`" may use only facts the system knew by `T`.
