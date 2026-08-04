@@ -7,7 +7,9 @@ in-memory fakes each module's own unit tests use — through
 `build_feature_frame` (or, for `xg_form`, its own equivalent build wiring —
 see that module's docstring for why it has one), proving automatic
 definition registration, publishing, and point-in-time-correct retrieval
-compose correctly for each feature set. No live external service is
+compose correctly for each feature set. `market_odds` additionally proves
+the event-time bound it needs on top of `as_of`, since its two odds
+snapshots share an `ingested_at`. No live external service is
 involved (DuckDB/Parquet run in-process against `tmp_path`), so these do
 not carry the `integration` marker reserved for tests requiring one (e.g.
 Postgres).
@@ -28,6 +30,7 @@ from soccer_quant.data.feature_store.features import (
     build_feature_frame,
     elo,
     home_away,
+    market_odds,
     player_availability,
     recent_form,
     referee_form,
@@ -45,6 +48,7 @@ from soccer_quant.data.schemas.observations import (
     TeamRating,
     WeatherObservation,
 )
+from soccer_quant.data.schemas.odds import OddsQuote
 from soccer_quant.data.storage.ports import RecordRepository
 
 BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -556,3 +560,84 @@ class TestRefereeFormEndToEnd:
         # Only the first match is visible; the second was ingested after AS_OF.
         assert row.values["matches_officiated_count"] == 1.0
         assert row.values["avg_yellow_cards_per_match"] == 4.0
+
+
+class TestMarketOddsEndToEnd:
+    def test_market_odds_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        odds: RecordRepository[OddsQuote],
+        make_fixture: Callable[..., Fixture],
+        make_book: Callable[..., list[OddsQuote]],
+    ) -> None:
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        pre_closing = BASE - timedelta(days=1)
+        odds.add_all(make_book(fixture, "Bet365", (2.0, 4.0, 4.0), pre_closing))
+        odds.add_all(make_book(fixture, "Pinnacle", (2.0, 4.0, 4.0), pre_closing))
+        # The closing snapshot, observed at kickoff and ingested in the same
+        # batch as the pre-closing one -- the shape a season CSV actually
+        # produces. It must not reach a pre-match feature even though AS_OF
+        # is months later and knowledge time cannot tell the two apart.
+        odds.add_all(make_book(fixture, "Bet365", (1.10, 12.0, 20.0), BASE))
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        # market_odds reuses build_feature_frame's Fixture-plus-one-other
+        # generic directly, the same shape weather_impact and elo use.
+        frame = build_feature_frame(
+            market_odds.DEFINITION,
+            market_odds.compute,
+            fixtures=fixtures,
+            results=odds,
+            definitions=definitions,
+            entity_ids=[fixture.canonical_id],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, market_odds.NAME, market_odds.VERSION)
+        store.write_frame(frame)
+
+        assert definitions.require(market_odds.NAME, market_odds.VERSION) == market_odds.DEFINITION
+
+        served = store.get_features([fixture.canonical_id], AS_OF)
+        row = served.get(fixture.canonical_id)
+        assert row is not None
+        assert row.values["book_count"] == 2
+        # The pre-closing consensus (2.0/4.0/4.0 is a zero-margin book), not
+        # the closing line's 1.10 home price.
+        assert row.values["consensus_prob_home"] == pytest.approx(0.5)
+        assert row.values["best_price_home"] == 2.0
+        assert row.values["overround"] == pytest.approx(0.0)
+
+    def test_a_fixture_priced_only_at_kickoff_yields_no_pre_match_row(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        odds: RecordRepository[OddsQuote],
+        make_fixture: Callable[..., Fixture],
+        make_book: Callable[..., list[OddsQuote]],
+    ) -> None:
+        # An older season file carries no closing columns and, for some
+        # rows, no usable pre-closing ones either. Producing no row is the
+        # honest outcome; inventing one from the closing line is the failure
+        # this asserts against.
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        odds.add_all(make_book(fixture, "Bet365", (1.85, 3.60, 4.20), BASE))
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        frame = build_feature_frame(
+            market_odds.DEFINITION,
+            market_odds.compute,
+            fixtures=fixtures,
+            results=odds,
+            definitions=definitions,
+            entity_ids=[fixture.canonical_id],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, market_odds.NAME, market_odds.VERSION)
+        store.write_frame(frame)
+
+        assert store.get_features([fixture.canonical_id], AS_OF).get(fixture.canonical_id) is None

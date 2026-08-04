@@ -7,9 +7,10 @@ Fixture+MatchResult join (`match_history.team_match_history`).
 `test_elo.py` additionally needs a `TeamRating` builder, `test_xg_form.py`
 a `MatchTeamStats` builder, `test_player_availability.py` a
 `PlayerAvailability` builder, `test_weather_impact.py` a
-`WeatherObservation` builder, and `test_referee_form.py` a
-`RefereeMatchStats` builder, sharing the same in-memory repository fake
-rather than a second one each.
+`WeatherObservation` builder, `test_referee_form.py` a
+`RefereeMatchStats` builder, and `test_market_book.py`/`test_market_odds.py`
+an `OddsQuote` builder, sharing the same in-memory repository fake rather
+than a second one each.
 
 Test directories have no `__init__.py` (root conftest's own docstring), so
 a test module cannot import this file by dotted path — everything a test
@@ -22,11 +23,18 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 
+from soccer_quant.core.exceptions import ImmutabilityError, RecordNotFoundError
 from soccer_quant.core.identifiers import CanonicalId, EntityType, derive_canonical_id
+from soccer_quant.core.markets import MatchWinnerRunner, MatchWinnerSelection
 from soccer_quant.core.types import MatchStatus, Score
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinition,
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.envelope import CanonicalRecord, SourceRef
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
 from soccer_quant.data.schemas.observations import (
@@ -37,6 +45,7 @@ from soccer_quant.data.schemas.observations import (
     TeamRating,
     WeatherObservation,
 )
+from soccer_quant.data.schemas.odds import OddsQuote, OddsSide
 from soccer_quant.data.storage.ports import RecordRepository
 
 PROVIDER_ID = "fake_provider"
@@ -120,6 +129,55 @@ def weather() -> RecordRepository[WeatherObservation]:
 @pytest.fixture
 def referee_stats() -> RecordRepository[RefereeMatchStats]:
     return InMemoryRecordRepository[RefereeMatchStats]()
+
+
+@pytest.fixture
+def odds() -> RecordRepository[OddsQuote]:
+    return InMemoryRecordRepository[OddsQuote]()
+
+
+class InMemoryFeatureDefinitionRepository:
+    """A `FeatureDefinitionRepository` fake with the real immutability
+    contract: re-registering an identical definition is a no-op, a
+    conflicting one raises.
+
+    Both halves matter to a feature-set test. The no-op half is what makes
+    `build_feature_frame`'s register-on-every-build safe to call from a
+    scheduled rebuild; the raising half is what would catch a definition
+    whose `created_at` drifted (a `datetime.now()` default, say), which is
+    the exact mistake every `_DEFINED_AT` constant in the feature modules
+    exists to prevent.
+    """
+
+    def __init__(self) -> None:
+        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
+
+    def register(self, definition: FeatureDefinition) -> None:
+        key = (definition.name, definition.version)
+        existing = self._definitions.get(key)
+        if existing is not None:
+            if existing != definition:
+                raise ImmutabilityError(f"{key} already registered differently")
+            return
+        self._definitions[key] = definition
+
+    def get(self, name: str, version: str) -> FeatureDefinition | None:
+        return self._definitions.get((name, version))
+
+    def require(self, name: str, version: str) -> FeatureDefinition:
+        definition = self.get(name, version)
+        if definition is None:
+            raise RecordNotFoundError(f"no definition {name} v{version}")
+        return definition
+
+    def latest(self, name: str) -> FeatureDefinition | None:
+        matching = [d for d in self._definitions.values() if d.name == name]
+        return max(matching, key=lambda d: d.created_at) if matching else None
+
+
+@pytest.fixture
+def definitions() -> FeatureDefinitionRepository:
+    return InMemoryFeatureDefinitionRepository()
 
 
 @pytest.fixture
@@ -339,6 +397,80 @@ def make_weather_observation() -> Callable[..., WeatherObservation]:
                 ),
             ),
         )
+
+    return _make
+
+
+@pytest.fixture
+def make_odds_quote() -> Callable[..., OddsQuote]:
+    """Build one Match Winner quote.
+
+    `prices` in the market tests are written as plain floats for
+    readability; they are converted to `Decimal` here via `str` rather than
+    directly, since `Decimal(1.85)` carries the float's binary
+    approximation and would make an exact-price assertion fail for reasons
+    that have nothing to do with the code under test.
+    """
+
+    def _make(
+        fixture: Fixture,
+        bookmaker: str,
+        selection: MatchWinnerSelection,
+        price: float,
+        observed_at: datetime,
+        *,
+        side: OddsSide = OddsSide.BACK,
+        ingested_at: datetime | None = None,
+    ) -> OddsQuote:
+        when = ingested_at or observed_at
+        return OddsQuote(
+            fixture_id=fixture.canonical_id,
+            bookmaker=bookmaker,
+            runner=MatchWinnerRunner(selection=selection),
+            side=side,
+            price=Decimal(str(price)),
+            observed_at=observed_at,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=(
+                        f"{fixture.canonical_id}-{bookmaker}-{selection.value}-"
+                        f"{observed_at.isoformat()}"
+                    ),
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
+
+
+@pytest.fixture
+def make_book(make_odds_quote: Callable[..., OddsQuote]) -> Callable[..., list[OddsQuote]]:
+    """Build one bookmaker's complete three-selection book in one call —
+    the shape most market tests need, since an incomplete book is dropped
+    by `match_winner_books` and so cannot exercise anything downstream."""
+
+    def _make(
+        fixture: Fixture,
+        bookmaker: str,
+        prices: tuple[float, float, float],
+        observed_at: datetime,
+        *,
+        ingested_at: datetime | None = None,
+    ) -> list[OddsQuote]:
+        selections = (
+            MatchWinnerSelection.HOME,
+            MatchWinnerSelection.DRAW,
+            MatchWinnerSelection.AWAY,
+        )
+        return [
+            make_odds_quote(
+                fixture, bookmaker, selection, price, observed_at, ingested_at=ingested_at
+            )
+            for selection, price in zip(selections, prices, strict=True)
+        ]
 
     return _make
 

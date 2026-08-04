@@ -19,13 +19,16 @@ from soccer_quant.data.feature_store.features.league_history import (
     LeagueMatch,
     league_match_history,
 )
+from soccer_quant.data.feature_store.features.market_book import BookPrices, match_winner_books
 from soccer_quant.data.feature_store.features.match_history import TeamMatch, team_match_history
 
 __all__ = [
+    "BookPrices",
     "LeagueMatch",
     "TeamFeatureTransform",
     "TeamMatch",
     "build_feature_frame",
     "league_match_history",
+    "match_winner_books",
     "team_match_history",
 ]

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -25,7 +25,13 @@ from soccer_quant.core.markets import MatchWinnerRunner, MatchWinnerSelection
 from soccer_quant.core.types import MatchStatus
 from soccer_quant.data.providers.football_data_co_uk import PROVIDER_ID, FootballDataCoUkProvider
 from soccer_quant.data.providers.http import HttpResponse
-from soccer_quant.data.providers.ports import DataProvider, DatasetType, FetchParams, RawBatch
+from soccer_quant.data.providers.ports import (
+    CandidateRecord,
+    DataProvider,
+    DatasetType,
+    FetchParams,
+    RawBatch,
+)
 from soccer_quant.data.schemas.envelope import SourceRef
 from soccer_quant.data.schemas.fixture import MatchResult
 from soccer_quant.data.schemas.observations import RefereeMatchStats
@@ -33,6 +39,13 @@ from soccer_quant.data.schemas.odds import OddsQuote
 
 FETCHED_AT = datetime(2026, 8, 2, 10, 0, tzinfo=UTC)
 SEASON_LABEL = "2025-2026"
+
+KICKOFF_UTC = datetime(2025, 8, 16, 14, 0, tzinfo=UTC)
+"""`base_row`'s kickoff: Saturday 16/08/2025 15:00 London, in UTC."""
+
+PRE_CLOSING_UTC = datetime(2025, 8, 15, 13, 0, tzinfo=UTC)
+"""The collection instant `base_row`'s kickoff approximates to: the Friday
+before, 14:00 London (BST in August, so 13:00 UTC)."""
 
 _COLUMNS = [
     "Div",
@@ -65,7 +78,39 @@ _COLUMNS = [
     "AvgH",
     "AvgD",
     "AvgA",
+    "B365CH",
+    "B365CD",
+    "B365CA",
+    "BWCH",
+    "BWCD",
+    "BWCA",
+    "MaxCH",
+    "MaxCD",
+    "MaxCA",
+    "AvgCH",
+    "AvgCD",
+    "AvgCA",
 ]
+
+_CLOSING_COLUMNS = [
+    "B365CH",
+    "B365CD",
+    "B365CA",
+    "BWCH",
+    "BWCD",
+    "BWCA",
+    "MaxCH",
+    "MaxCD",
+    "MaxCA",
+    "AvgCH",
+    "AvgCD",
+    "AvgCA",
+]
+
+_PRE_CLOSING_ONLY_COLUMNS = [c for c in _COLUMNS if c not in _CLOSING_COLUMNS]
+"""The 2018-2019-and-earlier file shape: pre-closing columns, no closing
+ones. Used to prove availability is detected per snapshot rather than
+assumed from the presence of the pre-closing set."""
 
 
 def base_row(**overrides: str) -> dict[str, str]:
@@ -100,6 +145,18 @@ def base_row(**overrides: str) -> dict[str, str]:
         "AvgH": "1.86",
         "AvgD": "3.62",
         "AvgA": "4.15",
+        "B365CH": "1.75",
+        "B365CD": "3.80",
+        "B365CA": "4.60",
+        "BWCH": "1.73",
+        "BWCD": "3.75",
+        "BWCA": "4.50",
+        "MaxCH": "1.80",
+        "MaxCD": "3.90",
+        "MaxCA": "4.70",
+        "AvgCH": "1.76",
+        "AvgCD": "3.82",
+        "AvgCA": "4.55",
     }
     row.update(overrides)
     return row
@@ -433,15 +490,15 @@ class TestParseMatchResults:
 
 
 class TestParseHistoricalOdds:
-    def test_a_row_produces_one_candidate_per_bookmaker_per_selection(self) -> None:
+    def test_a_row_produces_one_candidate_per_bookmaker_per_selection_per_snapshot(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
         batch = raw_batch(csv_bytes([base_row()]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
 
         candidates = provider.parse(batch)
 
-        # B365 and BW are both fully populated on the base row: 2 books x 3
-        # selections.
-        assert len(candidates) == 6
+        # B365 and BW are fully populated on the base row in both snapshots:
+        # 2 books x 3 selections x 2 snapshots.
+        assert len(candidates) == 12
         assert {c["bookmaker"] for c in candidates} == {"Bet365", "Bet&Win"}
 
     def test_max_and_avg_columns_never_become_bookmaker_quotes(self) -> None:
@@ -454,13 +511,35 @@ class TestParseHistoricalOdds:
 
     def test_a_bookmaker_blank_across_a_whole_row_contributes_no_candidates(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
-        row = base_row(HomeTeam="Aston Villa", AwayTeam="Brentford", BWH="", BWD="", BWA="")
+        row = base_row(
+            HomeTeam="Aston Villa",
+            AwayTeam="Brentford",
+            BWH="",
+            BWD="",
+            BWA="",
+            BWCH="",
+            BWCD="",
+            BWCA="",
+        )
         batch = raw_batch(csv_bytes([row]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
 
         candidates = provider.parse(batch)
 
-        assert len(candidates) == 3
+        assert len(candidates) == 6
         assert {c["bookmaker"] for c in candidates} == {"Bet365"}
+
+    def test_a_bookmaker_blank_in_one_snapshot_still_contributes_the_other(self) -> None:
+        # A real pattern: a book quoted early, then stopped pricing the
+        # match. Losing the pre-closing quote because the closing one is
+        # missing would discard the only price a pre-match model can use.
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = base_row(BWCH="", BWCD="", BWCA="")
+        batch = raw_batch(csv_bytes([row]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
+
+        candidates = [c for c in provider.parse(batch) if c["bookmaker"] == "Bet&Win"]
+
+        assert len(candidates) == 3
+        assert {c["price"] for c in candidates} == {"1.83", "3.55", "4.10"}
 
     def test_the_runner_carries_the_correct_selection_per_column_suffix(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
@@ -469,7 +548,9 @@ class TestParseHistoricalOdds:
         candidates = provider.parse(batch)
 
         bet365 = {
-            c["runner"].selection: c["price"] for c in candidates if c["bookmaker"] == "Bet365"
+            c["runner"].selection: c["price"]
+            for c in candidates
+            if c["bookmaker"] == "Bet365" and c["observed_at"] < KICKOFF_UTC
         }
         assert bet365 == {
             MatchWinnerSelection.HOME: "1.85",
@@ -485,7 +566,7 @@ class TestParseHistoricalOdds:
         row = base_row(FTHG="", FTAG="", FTR="", HTHG="", HTAG="", HTR="")
         batch = raw_batch(csv_bytes([row]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
 
-        assert len(provider.parse(batch)) == 6
+        assert len(provider.parse(batch)) == 12
 
     def test_fixture_id_agrees_with_the_match_result_candidate_for_the_same_row(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
@@ -518,6 +599,158 @@ class TestParseHistoricalOdds:
 
         with pytest.raises(ValidationError):
             OddsQuote(**candidate, ingested_at=ingested_at)
+
+
+class TestOddsSnapshots:
+    """football-data.co.uk publishes a pre-closing and a closing set of
+    columns per bookmaker (`notes.txt`); both are real observations of the
+    same market and both must survive into the `OddsQuote` series."""
+
+    def _quotes(self, row: Mapping[str, str]) -> Sequence[CandidateRecord]:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        batch = raw_batch(csv_bytes([dict(row)]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
+        return provider.parse(batch)
+
+    def test_both_snapshots_are_emitted_for_one_bookmaker(self) -> None:
+        bet365 = [c for c in self._quotes(base_row()) if c["bookmaker"] == "Bet365"]
+
+        assert len(bet365) == 6
+        assert {c["observed_at"] for c in bet365} == {PRE_CLOSING_UTC, KICKOFF_UTC}
+
+    def test_the_closing_snapshot_is_observed_at_kickoff(self) -> None:
+        closing = [
+            c
+            for c in self._quotes(base_row())
+            if c["bookmaker"] == "Bet365" and c["observed_at"] == KICKOFF_UTC
+        ]
+
+        assert {c["price"] for c in closing} == {"1.75", "3.80", "4.60"}
+
+    def test_the_pre_closing_snapshot_is_observed_before_kickoff(self) -> None:
+        # The bug this replaces: pre-closing prices were previously stamped
+        # at kickoff, which made an early price indistinguishable from the
+        # closing line and left every pre-match consumer with no eligible
+        # quote at all.
+        pre_closing = [
+            c
+            for c in self._quotes(base_row())
+            if c["bookmaker"] == "Bet365" and c["observed_at"] == PRE_CLOSING_UTC
+        ]
+
+        assert {c["price"] for c in pre_closing} == {"1.85", "3.60", "4.20"}
+
+    def test_every_pre_closing_quote_precedes_kickoff(self) -> None:
+        quotes = self._quotes(base_row())
+
+        assert all(c["observed_at"] <= KICKOFF_UTC for c in quotes)
+        assert any(c["observed_at"] < KICKOFF_UTC for c in quotes)
+
+    def test_the_two_snapshots_have_distinct_natural_keys(self, ingested_at: datetime) -> None:
+        # `OddsQuote`'s natural key includes `observed_at`, so two snapshots
+        # of the same bookmaker and selection are two records rather than a
+        # write conflict on one.
+        quotes = [
+            OddsQuote(**c, ingested_at=ingested_at)
+            for c in self._quotes(base_row())
+            if c["bookmaker"] == "Bet365" and c["runner"].selection is MatchWinnerSelection.HOME
+        ]
+
+        assert len({q.canonical_id for q in quotes}) == 2
+
+    def test_each_snapshot_is_traceable_to_the_column_it_came_from(self) -> None:
+        native_ids = {
+            c["sources"][0].provider_native_id
+            for c in self._quotes(base_row())
+            if c["bookmaker"] == "Bet365"
+        }
+
+        assert any(native_id.endswith("-B365") for native_id in native_ids)
+        assert any(native_id.endswith("-B365C") for native_id in native_ids)
+
+    def test_a_file_without_closing_columns_still_yields_pre_closing_quotes(self) -> None:
+        # The 2018-2019 shape. Availability is detected per snapshot, so the
+        # absence of the closing set must not suppress the pre-closing one.
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = {k: v for k, v in base_row().items() if k in _PRE_CLOSING_ONLY_COLUMNS}
+        payload = csv_bytes([row], columns=_PRE_CLOSING_ONLY_COLUMNS)
+        batch = raw_batch(payload, dataset=DatasetType.MATCH_ODDS_HISTORICAL)
+
+        candidates = provider.parse(batch)
+
+        assert len(candidates) == 6
+        assert all(c["observed_at"] == PRE_CLOSING_UTC for c in candidates)
+
+    def test_closing_max_and_avg_columns_never_become_bookmaker_quotes(self) -> None:
+        # `MaxCH`/`AvgCH` are market aggregates, exactly like `MaxH`/`AvgH`;
+        # the "C" infix must not smuggle them in as a book named "Max".
+        assert all(c["bookmaker"] not in ("Max", "Avg") for c in self._quotes(base_row()))
+
+
+class TestPreClosingCollectionApproximation:
+    """The pre-closing timestamp is approximated from football-data.co.uk's
+    documented collection schedule — "weekend games are collected Friday
+    afternoons, and on Tuesday afternoons for midweek games" — since the
+    source publishes no per-row timestamp."""
+
+    def _pre_closing_observed_at(self, *, date: str, time: str) -> datetime:
+        """When `base_row`'s `B365H` price is taken to have been collected,
+        for a kickoff on `date` at `time`. `1.85` appears in exactly one
+        column, so it identifies that one candidate unambiguously."""
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = base_row(Date=date, Time=time)
+        batch = raw_batch(csv_bytes([row]), dataset=DatasetType.MATCH_ODDS_HISTORICAL)
+        candidate = next(c for c in provider.parse(batch) if c["price"] == "1.85")
+        observed_at: datetime = candidate["observed_at"]
+        return observed_at
+
+    @pytest.mark.parametrize(
+        ("date", "time", "expected"),
+        [
+            # Saturday afternoon -> the Friday before.
+            ("16/08/2025", "15:00", datetime(2025, 8, 15, 13, 0, tzinfo=UTC)),
+            # Sunday -> still the Friday before.
+            ("17/08/2025", "16:30", datetime(2025, 8, 15, 13, 0, tzinfo=UTC)),
+            # Monday night -> the Friday before, not the Tuesday six days back.
+            ("18/08/2025", "20:00", datetime(2025, 8, 15, 13, 0, tzinfo=UTC)),
+            # Midweek Wednesday -> the Tuesday before.
+            ("20/08/2025", "19:45", datetime(2025, 8, 19, 13, 0, tzinfo=UTC)),
+            # Tuesday evening -> that same Tuesday afternoon.
+            ("19/08/2025", "20:00", datetime(2025, 8, 19, 13, 0, tzinfo=UTC)),
+            # Friday evening -> that same Friday afternoon.
+            ("15/08/2025", "20:00", datetime(2025, 8, 15, 13, 0, tzinfo=UTC)),
+        ],
+    )
+    def test_it_resolves_to_the_documented_collection_day(
+        self, date: str, time: str, expected: datetime
+    ) -> None:
+        assert self._pre_closing_observed_at(date=date, time=time) == expected
+
+    def test_a_kickoff_before_its_own_days_collection_falls_back_to_the_previous_one(
+        self,
+    ) -> None:
+        # A Tuesday 12:00 kickoff happens before Tuesday's own afternoon
+        # collection, so the most recent one that has actually happened is
+        # the Friday before.
+        assert self._pre_closing_observed_at(date="19/08/2025", time="12:00") == datetime(
+            2025, 8, 15, 13, 0, tzinfo=UTC
+        )
+
+    def test_it_is_stated_in_winter_time_as_london_local_not_a_fixed_utc_offset(self) -> None:
+        # January: London is on GMT, so 14:00 local is 14:00 UTC -- unlike
+        # the August cases above, where BST makes it 13:00 UTC. A fixed
+        # offset would silently drift by an hour across the season.
+        assert self._pre_closing_observed_at(date="17/01/2026", time="15:00") == datetime(
+            2026, 1, 16, 14, 0, tzinfo=UTC
+        )
+
+    def test_the_approximation_is_deterministic_across_reparses(self) -> None:
+        # `observed_at` participates in `OddsQuote`'s natural key, so a
+        # non-deterministic derivation would mint a duplicate record every
+        # time a season file was re-ingested.
+        first = self._pre_closing_observed_at(date="16/08/2025", time="15:00")
+        second = self._pre_closing_observed_at(date="16/08/2025", time="15:00")
+
+        assert first == second
 
 
 class TestParseRefereeMatchStats:

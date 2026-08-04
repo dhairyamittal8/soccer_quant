@@ -14,6 +14,15 @@ The CSV has no penalties column (verified live against the current
 Premier League file) — `RefereeMatchStats` documents that gap rather than
 fabricating a field this provider can never populate.
 
+For odds it publishes *two* snapshots per bookmaker, not one: a pre-closing
+set (`B365H`) and, from the 2019-2020 file onward for most books, a closing
+set (`B365CH`). Both are emitted, as two observations in the same
+`OddsQuote` series — see `_OddsSnapshot`, and `_pre_closing_observed_at` for
+the timestamp approximation the pre-closing set requires. Availability is
+detected per bookmaker *per snapshot*, because the two do not arrive
+together: the 2018-2019 file, for instance, carries pre-closing columns for
+every book but closing columns for Pinnacle alone.
+
 `parse` emits candidates in canonical *shape* (`ports.py`'s `DataProvider.
 parse` contract), not validated values — most fields carry the row's text
 close to verbatim, and pydantic coercion at the validation boundary is what
@@ -31,7 +40,8 @@ import io
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -98,6 +108,52 @@ Premier League archive. Deliberately curated rather than exhaustive: the full
 column history includes many discontinued books, and `Max`/`Avg` columns are
 excluded entirely because they describe a market-derived aggregate, not a
 price ever actually on offer from one bookmaker.
+"""
+
+
+class _OddsSnapshot(StrEnum):
+    """Which of football-data.co.uk's two published odds collections a
+    column belongs to.
+
+    The source's own `notes.txt` documents both: "The following key to
+    betting odds data is described below. These are for pre-closing odds.
+    For the closing odds, as below but with an additional 'C' character
+    following the bookmaker abbreviation ... (e.g. B365CH = closing Bet365
+    home win odds)."
+
+    These are two genuinely distinct observations of the same market, not
+    one price relabelled — which is why they are ingested as two points in
+    one `OddsQuote` series (`schemas/odds.py`'s series-from-the-first-record
+    design) rather than collapsed into one.
+    """
+
+    PRE_CLOSING = "pre_closing"
+    CLOSING = "closing"
+
+    @property
+    def column_infix(self) -> str:
+        """What separates this snapshot's columns from the other's: the
+        closing set carries a "C" between the bookmaker prefix and the
+        selection letter (`B365CH`), the pre-closing set nothing (`B365H`)."""
+        return "C" if self is _OddsSnapshot.CLOSING else ""
+
+
+_COLLECTION_WEEKDAYS = (1, 4)
+"""Tuesday and Friday (`date.weekday()` numbering, Monday = 0) — the two
+days football-data.co.uk documents collecting pre-closing odds on: "Betting
+odds for weekend games are collected Friday afternoons, and on Tuesday
+afternoons for midweek games" (`notes.txt`)."""
+
+_COLLECTION_LOCAL_TIME = time(14, 0)
+"""Midpoint of "afternoon", London local time.
+
+The source publishes a collection *schedule*, never a per-row timestamp, so
+a pre-closing quote's `observed_at` is necessarily an approximation. This is
+the whole of that approximation, stated in one place: the documented
+collection day is real, the hour within that afternoon is a chosen midpoint.
+Consumers that need a genuine observation instant must use a provider that
+publishes one; nothing downstream should read a pre-closing `observed_at`
+as accurate to better than a few hours.
 """
 
 
@@ -199,9 +255,12 @@ class FootballDataCoUkProvider:
                 f"missing required columns: {sorted(missing)}", provider_id=self.provider_id
             )
         active_bookmakers = {
-            prefix: name
-            for prefix, name in _BOOKMAKER_COLUMNS.items()
-            if {f"{prefix}H", f"{prefix}D", f"{prefix}A"} <= header
+            snapshot: {
+                prefix: name
+                for prefix, name in _BOOKMAKER_COLUMNS.items()
+                if _selection_columns(prefix, snapshot).keys() <= header
+            }
+            for snapshot in _OddsSnapshot
         }
 
         season_id = _season_id(season_label)
@@ -369,32 +428,102 @@ def _match_result_candidate(
     return candidate
 
 
+def _selection_columns(prefix: str, snapshot: _OddsSnapshot) -> Mapping[str, MatchWinnerSelection]:
+    """This bookmaker's three column names for one snapshot, keyed by the
+    selection each holds."""
+    infix = snapshot.column_infix
+    return {
+        f"{prefix}{infix}H": MatchWinnerSelection.HOME,
+        f"{prefix}{infix}D": MatchWinnerSelection.DRAW,
+        f"{prefix}{infix}A": MatchWinnerSelection.AWAY,
+    }
+
+
+def _pre_closing_observed_at(kickoff_utc: datetime) -> datetime:
+    """The approximate instant a row's pre-closing odds were collected: the
+    most recent documented collection point strictly before kickoff.
+
+    football-data.co.uk collects "Friday afternoons" for weekend games and
+    "Tuesday afternoons" for midweek games (`notes.txt`). Rather than
+    classifying a fixture as weekend or midweek — a judgement the source
+    never publishes per row — this takes the later of the two candidate
+    collection points that precede kickoff, which reproduces that split from
+    the calendar alone: a Saturday match resolves to the Friday before it, a
+    Wednesday match to the Tuesday before it, and a Monday-night match to
+    the preceding Friday.
+
+    The result is always strictly before kickoff, so a pre-closing quote can
+    never be mistaken for a closing one by a point-in-time consumer, and it
+    is a pure function of kickoff, so re-ingesting a season file derives the
+    same `observed_at` and therefore the same `OddsQuote` identity rather
+    than minting a duplicate.
+
+    It remains an approximation of a few hours' precision — see
+    `_COLLECTION_LOCAL_TIME`.
+    """
+    local_kickoff = kickoff_utc.astimezone(_LONDON)
+    collection_points = []
+    for weekday in _COLLECTION_WEEKDAYS:
+        days_back = (local_kickoff.weekday() - weekday) % 7
+        collected = datetime.combine(
+            local_kickoff.date() - timedelta(days=days_back),
+            _COLLECTION_LOCAL_TIME,
+            tzinfo=_LONDON,
+        )
+        if collected >= local_kickoff:
+            # The collection point on kickoff's own weekday has not happened
+            # yet (an early-afternoon kickoff); the one a week earlier is the
+            # most recent that has.
+            collected -= timedelta(days=7)
+        collection_points.append(collected)
+    return max(collection_points).astimezone(UTC)
+
+
+def _observed_at(snapshot: _OddsSnapshot, fixture: _FixtureIdentity) -> datetime:
+    """When one snapshot of a row's odds was observed.
+
+    Closing odds are collected "just before kickoff", which the source does
+    not timestamp any more precisely either; kickoff is used directly, both
+    because it is the closest instant the file actually carries and because
+    it makes the closing quote the last observation in the series by
+    construction — which is exactly the definition `schemas/odds.py` relies
+    on in refusing to store a closing-line flag.
+    """
+    if snapshot is _OddsSnapshot.CLOSING:
+        return fixture.kickoff_utc
+    return _pre_closing_observed_at(fixture.kickoff_utc)
+
+
 def _odds_candidates(
     row: Mapping[str, str | None],
     raw: RawBatch,
     fixture: _FixtureIdentity,
-    active_bookmakers: Mapping[str, str],
+    active_bookmakers: Mapping[_OddsSnapshot, Mapping[str, str]],
 ) -> list[CandidateRecord]:
     candidates: list[CandidateRecord] = []
-    for prefix, bookmaker in active_bookmakers.items():
-        prices = {
-            MatchWinnerSelection.HOME: _cell(row, f"{prefix}H"),
-            MatchWinnerSelection.DRAW: _cell(row, f"{prefix}D"),
-            MatchWinnerSelection.AWAY: _cell(row, f"{prefix}A"),
-        }
-        for selection, price in prices.items():
-            if not price:
-                continue
-            candidates.append(
-                {
-                    "fixture_id": fixture.fixture_id,
-                    "bookmaker": bookmaker,
-                    "runner": MatchWinnerRunner(selection=selection),
-                    "price": price,
-                    "observed_at": fixture.kickoff_utc,
-                    "sources": (_source_ref(raw, fixture, suffix=prefix),),
-                }
-            )
+    for snapshot, bookmakers in active_bookmakers.items():
+        observed_at = _observed_at(snapshot, fixture)
+        for prefix, bookmaker in bookmakers.items():
+            for column, selection in _selection_columns(prefix, snapshot).items():
+                price = _cell(row, column)
+                if not price:
+                    continue
+                candidates.append(
+                    {
+                        "fixture_id": fixture.fixture_id,
+                        "bookmaker": bookmaker,
+                        "runner": MatchWinnerRunner(selection=selection),
+                        "price": price,
+                        "observed_at": observed_at,
+                        # The column prefix alone would collide between the
+                        # two snapshots of one bookmaker; the infix is what
+                        # keeps each candidate traceable to the column it
+                        # actually came from.
+                        "sources": (
+                            _source_ref(raw, fixture, suffix=f"{prefix}{snapshot.column_infix}"),
+                        ),
+                    }
+                )
     return candidates
 
 
