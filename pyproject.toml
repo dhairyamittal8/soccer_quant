@@ -16,6 +16,12 @@ authors = [{ name = "rohil", email = "rohil@ercindia.com" }]
 dependencies = [
   "duckdb>=1.1,<2",
   "httpx>=0.27,<1",
+  # M9 commit 2's Match Winner classifier. On macOS, LightGBM's compiled
+  # extension needs the OpenMP runtime at import time (`brew install
+  # libomp`) -- not a Python dependency `uv sync` can install, so `make
+  # check`/`make test` fails at collection with a dlopen error until it's
+  # present on the machine.
+  "lightgbm>=4.7.0",
   "nautilus-trader>=1.231.0",
   # Pinned explicitly, and ahead of pymc/pytensor's own unpinned transitive
   # requirement, because the unconstrained resolver's default pick
