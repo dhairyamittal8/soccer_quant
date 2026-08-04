@@ -1,12 +1,18 @@
 """`DataProvider` adapter for football-data.co.uk's free season CSVs.
 
 football-data.co.uk publishes one CSV per season per division, bundling
-match results and multiple bookmakers' odds in the same file — the shape
-ADR-0008's single dataset-parameterised port exists for: one adapter, one
-session, one rate-limit budget, serving both `MATCH_RESULTS` and
-`MATCH_ODDS_HISTORICAL` by branching on which dataset was asked for. M3's
-scope is the Premier League only (`docs/ROADMAP.md`), so this adapter targets
-division code "E0" and does not attempt to be a general multi-league client.
+match results, multiple bookmakers' odds, and officiating data (referee
+name, cards, fouls) in the same file — the shape ADR-0008's single
+dataset-parameterised port exists for: one adapter, one session, one
+rate-limit budget, serving `MATCH_RESULTS`, `MATCH_ODDS_HISTORICAL`, and
+`REFEREE_MATCH_STATS` (M7 commit 5) by branching on which dataset was
+asked for. M3's scope is the Premier League only (`docs/ROADMAP.md`), so
+this adapter targets division code "E0" and does not attempt to be a
+general multi-league client.
+
+The CSV has no penalties column (verified live against the current
+Premier League file) — `RefereeMatchStats` documents that gap rather than
+fabricating a field this provider can never populate.
 
 `parse` emits candidates in canonical *shape* (`ports.py`'s `DataProvider.
 parse` contract), not validated values — most fields carry the row's text
@@ -114,7 +120,13 @@ class FootballDataCoUkProvider:
     """No commercial-use license is published for football-data.co.uk; free
     to build against, but sign-off is required before any paid/live use."""
 
-    supported_datasets = frozenset({DatasetType.MATCH_RESULTS, DatasetType.MATCH_ODDS_HISTORICAL})
+    supported_datasets = frozenset(
+        {
+            DatasetType.MATCH_RESULTS,
+            DatasetType.MATCH_ODDS_HISTORICAL,
+            DatasetType.REFEREE_MATCH_STATS,
+        }
+    )
 
     def __init__(self, client: HttpClient) -> None:
         self._client = client
@@ -208,8 +220,12 @@ class FootballDataCoUkProvider:
                 candidate = _match_result_candidate(row, raw, fixture)
                 if candidate is not None:
                     candidates.append(candidate)
-            else:
+            elif raw.dataset is DatasetType.MATCH_ODDS_HISTORICAL:
                 candidates.extend(_odds_candidates(row, raw, fixture, active_bookmakers))
+            else:
+                candidate = _referee_match_stats_candidate(row, raw, fixture)
+                if candidate is not None:
+                    candidates.append(candidate)
         return candidates
 
 
@@ -232,6 +248,10 @@ def _season_id(season_label: str) -> CanonicalId:
 
 def _team_id(name: str) -> CanonicalId:
     return derive_canonical_id(EntityType.TEAM, name, _COUNTRY)
+
+
+def _referee_id(name: str) -> CanonicalId:
+    return derive_canonical_id(EntityType.REFEREE, name)
 
 
 def _fixture_id(
@@ -376,3 +396,34 @@ def _odds_candidates(
                 }
             )
     return candidates
+
+
+_REFEREE_CARD_FOUL_COLUMNS = {
+    "home_yellow_cards": "HY",
+    "away_yellow_cards": "AY",
+    "home_red_cards": "HR",
+    "away_red_cards": "AR",
+    "home_fouls": "HF",
+    "away_fouls": "AF",
+}
+
+
+def _referee_match_stats_candidate(
+    row: Mapping[str, str | None], raw: RawBatch, fixture: _FixtureIdentity
+) -> CandidateRecord | None:
+    referee_name = _cell(row, "Referee")
+    if not referee_name:
+        return None  # not every archived season names a referee
+
+    candidate: dict[str, Any] = {
+        "fixture_id": fixture.fixture_id,
+        "referee_id": _referee_id(referee_name),
+        "referee_name": referee_name,
+        "kickoff_utc": fixture.kickoff_utc,
+        "sources": (_source_ref(raw, fixture, suffix="referee"),),
+    }
+    for field, column in _REFEREE_CARD_FOUL_COLUMNS.items():
+        value = _cell(row, column)
+        if value:
+            candidate[field] = value
+    return candidate

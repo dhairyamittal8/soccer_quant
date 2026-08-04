@@ -28,6 +28,7 @@ from soccer_quant.data.schemas.observations import (
     PlayerAvailability,
     PlayerAvailabilityStatus,
     PlayerMatchStats,
+    RefereeMatchStats,
     TeamRating,
     TransferEvent,
     TransferType,
@@ -39,6 +40,7 @@ ARSENAL = derive_canonical_id(EntityType.TEAM, "Arsenal", "ENG")
 CHELSEA = derive_canonical_id(EntityType.TEAM, "Chelsea", "ENG")
 PLAYER = derive_canonical_id(EntityType.PLAYER, "Bukayo Saka", date(2001, 9, 5), "ENG")
 VENUE = derive_canonical_id(EntityType.VENUE, "Emirates Stadium", "London")
+REFEREE = derive_canonical_id(EntityType.REFEREE, "Michael Oliver")
 KICKOFF = datetime(2025, 8, 16, 14, 0, tzinfo=UTC)
 
 
@@ -399,3 +401,87 @@ class TestPlayerAvailability:
     ) -> None:
         with pytest.raises(ValidationError):
             self._availability(source, ingested_at, chance_of_playing_pct=101.0)
+
+
+class TestRefereeMatchStats:
+    def _stats(
+        self, source: SourceRef, ingested_at: datetime, **kwargs: object
+    ) -> RefereeMatchStats:
+        defaults: dict[str, object] = {
+            "fixture_id": FIXTURE,
+            "referee_id": REFEREE,
+            "referee_name": "Michael Oliver",
+            "kickoff_utc": KICKOFF,
+            "ingested_at": ingested_at,
+            "sources": (source,),
+        }
+        return RefereeMatchStats(**{**defaults, **kwargs})  # type: ignore[arg-type]
+
+    def test_event_time_is_kickoff(self, source: SourceRef, ingested_at: datetime) -> None:
+        assert self._stats(source, ingested_at).event_time == KICKOFF
+
+    def test_natural_key_is_the_fixture_alone(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        # One row per match, not per team -- a second row for the same
+        # fixture (even under a different referee_name typo) collides.
+        first = self._stats(source, ingested_at)
+        second = self._stats(source, ingested_at, referee_name="M. Oliver")
+
+        assert first.canonical_id == second.canonical_id
+
+    def test_card_and_foul_counts_are_optional(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        stats = self._stats(source, ingested_at)
+
+        assert stats.home_yellow_cards is None
+        assert stats.away_yellow_cards is None
+        assert stats.home_red_cards is None
+        assert stats.away_red_cards is None
+        assert stats.home_fouls is None
+        assert stats.away_fouls is None
+
+    def test_card_and_foul_counts_pass_through_when_present(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        stats = self._stats(
+            source,
+            ingested_at,
+            home_yellow_cards=2,
+            away_yellow_cards=3,
+            home_red_cards=0,
+            away_red_cards=1,
+            home_fouls=10,
+            away_fouls=12,
+        )
+
+        assert stats.home_yellow_cards == 2
+        assert stats.away_yellow_cards == 3
+        assert stats.home_red_cards == 0
+        assert stats.away_red_cards == 1
+        assert stats.home_fouls == 10
+        assert stats.away_fouls == 12
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "home_yellow_cards",
+            "away_yellow_cards",
+            "home_red_cards",
+            "away_red_cards",
+            "home_fouls",
+            "away_fouls",
+        ],
+    )
+    def test_a_negative_count_is_rejected(
+        self, field: str, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        with pytest.raises(ValidationError):
+            self._stats(source, ingested_at, **{field: -1})
+
+    def test_an_empty_referee_name_is_rejected(
+        self, source: SourceRef, ingested_at: datetime
+    ) -> None:
+        with pytest.raises(ValidationError):
+            self._stats(source, ingested_at, referee_name="")

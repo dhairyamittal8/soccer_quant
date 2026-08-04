@@ -66,6 +66,7 @@ class DatasetType(StrEnum):
     TRANSFER = "transfer"
     WEATHER = "weather"
     PLAYER_AVAILABILITY = "player_availability"
+    REFEREE_MATCH_STATS = "referee_match_stats"
 
 
 class UpdatePattern(StrEnum):

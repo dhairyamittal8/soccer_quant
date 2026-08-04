@@ -6,8 +6,9 @@ here needs the same in-memory `RecordRepository` fake and the same
 Fixture+MatchResult join (`match_history.team_match_history`).
 `test_elo.py` additionally needs a `TeamRating` builder, `test_xg_form.py`
 a `MatchTeamStats` builder, `test_player_availability.py` a
-`PlayerAvailability` builder, and `test_weather_impact.py` a
-`WeatherObservation` builder, sharing the same in-memory repository fake
+`PlayerAvailability` builder, `test_weather_impact.py` a
+`WeatherObservation` builder, and `test_referee_form.py` a
+`RefereeMatchStats` builder, sharing the same in-memory repository fake
 rather than a second one each.
 
 Test directories have no `__init__.py` (root conftest's own docstring), so
@@ -32,6 +33,7 @@ from soccer_quant.data.schemas.observations import (
     MatchTeamStats,
     PlayerAvailability,
     PlayerAvailabilityStatus,
+    RefereeMatchStats,
     TeamRating,
     WeatherObservation,
 )
@@ -113,6 +115,11 @@ def availability() -> RecordRepository[PlayerAvailability]:
 @pytest.fixture
 def weather() -> RecordRepository[WeatherObservation]:
     return InMemoryRecordRepository[WeatherObservation]()
+
+
+@pytest.fixture
+def referee_stats() -> RecordRepository[RefereeMatchStats]:
+    return InMemoryRecordRepository[RefereeMatchStats]()
 
 
 @pytest.fixture
@@ -328,6 +335,54 @@ def make_weather_observation() -> Callable[..., WeatherObservation]:
                 SourceRef(
                     provider_id=PROVIDER_ID,
                     provider_native_id=f"{fixture.canonical_id}-{observed_at.isoformat()}",
+                    retrieved_at=when,
+                ),
+            ),
+        )
+
+    return _make
+
+
+def _referee_id(name: str) -> CanonicalId:
+    return derive_canonical_id(EntityType.REFEREE, name)
+
+
+@pytest.fixture
+def referee_id() -> Callable[[str], CanonicalId]:
+    return _referee_id
+
+
+@pytest.fixture
+def make_referee_match_stats() -> Callable[..., RefereeMatchStats]:
+    def _make(
+        fixture: Fixture,
+        referee: str,
+        *,
+        home_yellow_cards: int | None = None,
+        away_yellow_cards: int | None = None,
+        home_red_cards: int | None = None,
+        away_red_cards: int | None = None,
+        home_fouls: int | None = None,
+        away_fouls: int | None = None,
+        ingested_at: datetime | None = None,
+    ) -> RefereeMatchStats:
+        when = ingested_at or fixture.kickoff_utc
+        return RefereeMatchStats(
+            fixture_id=fixture.canonical_id,
+            referee_id=_referee_id(referee),
+            referee_name=referee,
+            kickoff_utc=fixture.kickoff_utc,
+            home_yellow_cards=home_yellow_cards,
+            away_yellow_cards=away_yellow_cards,
+            home_red_cards=home_red_cards,
+            away_red_cards=away_red_cards,
+            home_fouls=home_fouls,
+            away_fouls=away_fouls,
+            ingested_at=when,
+            sources=(
+                SourceRef(
+                    provider_id=PROVIDER_ID,
+                    provider_native_id=f"{fixture.canonical_id}-referee",
                     retrieved_at=when,
                 ),
             ),

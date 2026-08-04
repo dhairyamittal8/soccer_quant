@@ -28,6 +28,7 @@ from soccer_quant.data.providers.http import HttpResponse
 from soccer_quant.data.providers.ports import DataProvider, DatasetType, FetchParams, RawBatch
 from soccer_quant.data.schemas.envelope import SourceRef
 from soccer_quant.data.schemas.fixture import MatchResult
+from soccer_quant.data.schemas.observations import RefereeMatchStats
 from soccer_quant.data.schemas.odds import OddsQuote
 
 FETCHED_AT = datetime(2026, 8, 2, 10, 0, tzinfo=UTC)
@@ -45,6 +46,13 @@ _COLUMNS = [
     "HTHG",
     "HTAG",
     "HTR",
+    "Referee",
+    "HY",
+    "AY",
+    "HR",
+    "AR",
+    "HF",
+    "AF",
     "B365H",
     "B365D",
     "B365A",
@@ -73,6 +81,13 @@ def base_row(**overrides: str) -> dict[str, str]:
         "HTHG": "1",
         "HTAG": "0",
         "HTR": "H",
+        "Referee": "Michael Oliver",
+        "HY": "1",
+        "AY": "2",
+        "HR": "0",
+        "AR": "0",
+        "HF": "9",
+        "AF": "11",
         "B365H": "1.85",
         "B365D": "3.60",
         "B365A": "4.20",
@@ -146,19 +161,21 @@ class TestProviderAttributes:
 
         assert isinstance(provider, DataProvider)
 
-    def test_it_serves_results_and_historical_odds_only(self) -> None:
+    def test_it_serves_results_odds_and_referee_stats(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
 
         assert provider.supported_datasets == {
             DatasetType.MATCH_RESULTS,
             DatasetType.MATCH_ODDS_HISTORICAL,
+            DatasetType.REFEREE_MATCH_STATS,
         }
 
-    def test_update_pattern_is_full_snapshot_for_both_datasets(self) -> None:
+    def test_update_pattern_is_full_snapshot_for_every_dataset(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
 
         assert provider.update_pattern(DatasetType.MATCH_RESULTS).value == "full_snapshot"
         assert provider.update_pattern(DatasetType.MATCH_ODDS_HISTORICAL).value == "full_snapshot"
+        assert provider.update_pattern(DatasetType.REFEREE_MATCH_STATS).value == "full_snapshot"
 
     def test_the_rate_limit_policy_is_conservative(self) -> None:
         provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
@@ -501,3 +518,94 @@ class TestParseHistoricalOdds:
 
         with pytest.raises(ValidationError):
             OddsQuote(**candidate, ingested_at=ingested_at)
+
+
+class TestParseRefereeMatchStats:
+    def test_a_row_with_a_referee_produces_one_candidate(self) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        batch = raw_batch(csv_bytes([base_row()]), dataset=DatasetType.REFEREE_MATCH_STATS)
+
+        candidates = provider.parse(batch)
+
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate["referee_name"] == "Michael Oliver"
+        assert candidate["home_yellow_cards"] == "1"
+        assert candidate["away_yellow_cards"] == "2"
+        assert candidate["home_red_cards"] == "0"
+        assert candidate["away_red_cards"] == "0"
+        assert candidate["home_fouls"] == "9"
+        assert candidate["away_fouls"] == "11"
+
+    def test_a_row_missing_a_referee_produces_no_candidate(self) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = base_row(Referee="")
+        batch = raw_batch(csv_bytes([row]), dataset=DatasetType.REFEREE_MATCH_STATS)
+
+        assert provider.parse(batch) == []
+
+    def test_missing_card_and_foul_columns_are_omitted_not_defaulted(self) -> None:
+        # A missing column must not become a fabricated zero -- the
+        # candidate should simply not carry that key, leaving the schema's
+        # own `None` default to apply.
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = base_row(HY="", AY="", HR="", AR="", HF="", AF="")
+        batch = raw_batch(csv_bytes([row]), dataset=DatasetType.REFEREE_MATCH_STATS)
+
+        candidate = provider.parse(batch)[0]
+
+        assert "home_yellow_cards" not in candidate
+        assert "away_yellow_cards" not in candidate
+        assert "home_red_cards" not in candidate
+        assert "away_red_cards" not in candidate
+        assert "home_fouls" not in candidate
+        assert "away_fouls" not in candidate
+
+    def test_referee_stats_are_produced_even_for_an_unplayed_fixture(self) -> None:
+        # Officiating assignment and result are independent facts about the
+        # same fixture -- a referee is named before kickoff.
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        row = base_row(FTHG="", FTAG="", FTR="", HTHG="", HTAG="", HTR="")
+        batch = raw_batch(csv_bytes([row]), dataset=DatasetType.REFEREE_MATCH_STATS)
+
+        assert len(provider.parse(batch)) == 1
+
+    def test_fixture_id_agrees_with_the_match_result_candidate_for_the_same_row(self) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        payload = csv_bytes([base_row()])
+        results = provider.parse(raw_batch(payload, dataset=DatasetType.MATCH_RESULTS))
+        referee_stats = provider.parse(raw_batch(payload, dataset=DatasetType.REFEREE_MATCH_STATS))
+
+        assert referee_stats[0]["fixture_id"] == results[0]["fixture_id"]
+
+    def test_referee_id_is_derived_deterministically_from_the_name(self) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        payload = csv_bytes([base_row()])
+
+        first = provider.parse(raw_batch(payload, dataset=DatasetType.REFEREE_MATCH_STATS))
+        second = provider.parse(raw_batch(payload, dataset=DatasetType.REFEREE_MATCH_STATS))
+
+        assert first[0]["referee_id"] == second[0]["referee_id"]
+        assert first[0]["referee_id"].startswith(f"{EntityType.REFEREE.value}-")
+
+    def test_provenance_identifies_the_source_row(self) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        batch = raw_batch(csv_bytes([base_row()]), dataset=DatasetType.REFEREE_MATCH_STATS)
+
+        sources = provider.parse(batch)[0]["sources"]
+
+        assert len(sources) == 1
+        assert sources[0].provider_native_id == "E0-2025-08-16-Arsenal-Chelsea-referee"
+
+    def test_the_candidate_round_trips_into_a_real_referee_match_stats(
+        self, ingested_at: datetime
+    ) -> None:
+        provider = FootballDataCoUkProvider(FakeHttpClient(http_response(b"")))
+        batch = raw_batch(csv_bytes([base_row()]), dataset=DatasetType.REFEREE_MATCH_STATS)
+        candidate = provider.parse(batch)[0]
+
+        stats = RefereeMatchStats(**candidate, ingested_at=ingested_at)
+
+        assert stats.referee_name == "Michael Oliver"
+        assert stats.home_yellow_cards == 1
+        assert stats.away_yellow_cards == 2

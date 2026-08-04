@@ -30,6 +30,7 @@ from soccer_quant.data.feature_store.features import (
     home_away,
     player_availability,
     recent_form,
+    referee_form,
     rest_and_scheduling,
     weather_impact,
     xg_form,
@@ -40,6 +41,7 @@ from soccer_quant.data.schemas.observations import (
     MatchTeamStats,
     PlayerAvailability,
     PlayerAvailabilityStatus,
+    RefereeMatchStats,
     TeamRating,
     WeatherObservation,
 )
@@ -494,3 +496,63 @@ class TestWeatherImpactEndToEnd:
         assert row is not None
         assert row.values["temperature_c"] == 18.0  # not the later, unseen 5.0
         assert row.values["high_wind_flag"] is True
+
+
+class TestRefereeFormEndToEnd:
+    def test_referee_form_is_published_to_gold_and_readable_point_in_time_correctly(
+        self,
+        tmp_path: Path,
+        fixtures: RecordRepository[Fixture],
+        referee_stats: RecordRepository[RefereeMatchStats],
+        make_fixture: Callable[..., Fixture],
+        make_referee_match_stats: Callable[..., RefereeMatchStats],
+        referee_id: Callable[[str], CanonicalId],
+    ) -> None:
+        fixture = make_fixture("Arsenal", "Chelsea", BASE)
+        fixtures.add_all([fixture])
+        oliver_id = referee_id("Michael Oliver")
+        referee_stats.add_all(
+            [
+                make_referee_match_stats(
+                    fixture, "Michael Oliver", home_yellow_cards=3, away_yellow_cards=1
+                ),
+                # A second match for the same referee, ingested after AS_OF
+                # -- must not affect the build.
+                make_referee_match_stats(
+                    make_fixture("Liverpool", "Everton", BASE + timedelta(weeks=1)),
+                    "Michael Oliver",
+                    home_yellow_cards=6,
+                    away_yellow_cards=6,
+                    ingested_at=LATE,
+                ),
+            ]
+        )
+
+        definitions = InMemoryFeatureDefinitionRepository()
+        # referee_form reuses build_feature_frame directly, its transform
+        # simply ignoring the Fixture view -- the same wiring choice
+        # player_availability makes, proven here against the real Gold
+        # backend too.
+        frame = build_feature_frame(
+            referee_form.DEFINITION,
+            referee_form.compute,
+            fixtures=fixtures,
+            results=referee_stats,
+            definitions=definitions,
+            entity_ids=[oliver_id],
+            as_of=AS_OF,
+        )
+
+        store = DuckDbParquetFeatureStore(tmp_path, referee_form.NAME, referee_form.VERSION)
+        store.write_frame(frame)
+
+        assert (
+            definitions.require(referee_form.NAME, referee_form.VERSION) == referee_form.DEFINITION
+        )
+
+        served = store.get_features([oliver_id], AS_OF)
+        row = served.get(oliver_id)
+        assert row is not None
+        # Only the first match is visible; the second was ingested after AS_OF.
+        assert row.values["matches_officiated_count"] == 1.0
+        assert row.values["avg_yellow_cards_per_match"] == 4.0

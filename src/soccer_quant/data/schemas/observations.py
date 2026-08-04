@@ -300,3 +300,44 @@ class PlayerAvailability(TemporalRecord):
     @property
     def event_time(self) -> UtcDatetime:
         return self.as_of
+
+
+class RefereeMatchStats(TemporalRecord):
+    """One match's officiating record: who refereed it, and the cards and
+    fouls counted for each side.
+
+    One row per match, not per team (unlike `MatchTeamStats`) -- a referee
+    is a fact about the fixture as a whole, not about either side, so
+    `fixture_id` alone is the natural key.
+    """
+
+    entity_type: ClassVar[EntityType] = EntityType.REFEREE_MATCH_STATS
+
+    fixture_id: CanonicalId
+    referee_id: CanonicalId
+    referee_name: str = Field(min_length=1)
+    """Kept alongside `referee_id` for the same reason `SourceRef.provider_
+    native_name` exists elsewhere: `referee_id` is a hash, unreadable in a
+    log or a query result without a join back to this field."""
+
+    kickoff_utc: UtcDatetime
+
+    home_yellow_cards: int | None = Field(default=None, ge=0)
+    away_yellow_cards: int | None = Field(default=None, ge=0)
+    home_red_cards: int | None = Field(default=None, ge=0)
+    away_red_cards: int | None = Field(default=None, ge=0)
+    home_fouls: int | None = Field(default=None, ge=0)
+    away_fouls: int | None = Field(default=None, ge=0)
+    """Penalties awarded are not modelled: football-data.co.uk's Premier
+    League CSV (verified live) has no penalty column, so a field here would
+    be permanently `None` for every real row rather than a genuine gap
+    between providers -- undocumented absence would be indistinguishable
+    from "this match had no penalties," which is not a claim this schema
+    can honestly make."""
+
+    def natural_key(self) -> tuple[NaturalKeyPart, ...]:
+        return (self.fixture_id,)
+
+    @property
+    def event_time(self) -> UtcDatetime:
+        return self.kickoff_utc

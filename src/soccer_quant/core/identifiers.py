@@ -104,6 +104,8 @@ class EntityType(StrEnum):
     ODDS_QUOTE = "odds_quote"
     WEATHER_OBSERVATION = "weather_observation"
     PLAYER_AVAILABILITY = "player_availability"
+    REFEREE = "referee"
+    REFEREE_MATCH_STATS = "referee_match_stats"
 
 
 type NaturalKeyPart = str | int | date | datetime | None
