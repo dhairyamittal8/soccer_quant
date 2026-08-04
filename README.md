@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 8 are complete: project scaffolding and canonical
+Milestones 1 through 9 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -40,8 +40,15 @@ market odds, each with a provider adapter and a point-in-time-correct
 feature set; and a Bayesian hierarchical Poisson model with partial
 pooling of team attack/defence strength across teams, fit via PyMC's NUTS
 sampler and validated against a fifth probability source through the same
-backtest harness M6's models share (M8). No pricing or risk logic exists
-yet by design — see the roadmap.
+backtest harness M6's models share (M8); and a LightGBM Match Winner
+classifier (M9) — the first model to consume the Feature Store's
+engineered output directly rather than raw match history, via a feature
+engineering pipeline that joins every Feature Store definition
+legitimately resolvable before kickoff into one row per fixture, trained
+through LightGBM's core `Dataset`/`Booster` API and evaluated alongside
+Poisson, Dixon-Coles, the bookmaker, and the Elo baseline through the
+same unchanged M5 harness. No pricing or risk logic exists yet by design
+— see the roadmap.
 
 The Bayesian model is the first in this platform to expose a full
 posterior rather than a point estimate: `expected_goals` returns the
@@ -53,6 +60,16 @@ ADR-0004) to consume without refitting. Partial pooling — shrinking a
 team's fitted strength toward the league mean in proportion to how little
 its own data supports it — is what addresses the small-sample problem an
 early-season flat model has no way to mitigate (ARCHITECTURE.md §8.4).
+
+LightGBM's `referee_form` gap is deliberate, not an oversight: that
+feature set's join key (`referee_id`) is only known from the post-match
+`RefereeMatchStats` record, and no provider in this system supplies a
+pre-match referee assignment, so including it would resolve a training
+row's join key from the very outcome a real pre-match prediction cannot
+see yet. Its raw softmax output is a valid probability triple by
+construction, but is not the isotonic/Platt recalibration
+`ARCHITECTURE.md` §6 describes for the ensemble — that combines multiple
+models' output after the fact and is M10's own job.
 
 Every feature set is retrieved through the same point-in-time contract, so
 a feature computed "as of `T`" may use only facts the system knew by `T`.

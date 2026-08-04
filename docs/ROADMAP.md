@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v11 — Milestones 1-8 complete, Milestone 9 next
+Status: v12 — Milestones 1-9 complete, Milestone 10 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -402,10 +402,68 @@ suite instead).
 
 `make check` clean after each commit; 100% coverage on `models/bayesian/`.
 
-### M9 — LightGBM Model
+### M9 — LightGBM Model *(complete)*
 
 Feature engineering pipeline over the full feature store, LightGBM
 training and evaluation, calibration diagnostics.
+
+**Delivered as four commits:**
+
+1. `models/gbm/dataset.build_training_frame`, the feature engineering
+   pipeline: one wide, point-in-time-correct row per fixture, joined from
+   every Feature Store definition legitimately resolvable before
+   kickoff — the first model consumer to read the Feature Store's
+   engineered output directly rather than raw match history. Team-scoped
+   sets (`recent_form`, `rest_and_scheduling`, `home_away`, `xg_form`,
+   `player_availability`) are queried once per team and split into
+   `home_team_`/`away_team_`-prefixed columns; fixture-scoped sets (`elo`,
+   `weather_impact`, `market_odds`) are used unprefixed. `referee_form` is
+   deliberately excluded: its `referee_id` join key is only known from the
+   post-match `RefereeMatchStats` record, and no provider supplies a
+   pre-match assignment, so including it would mean resolving a training
+   row's join key from the very outcome a real pre-match prediction cannot
+   see. Missing values are `NaN`, left for LightGBM's native per-split
+   handling rather than imputed; schema is declared from each source's own
+   `FeatureDefinition` rather than inferred from data.
+2. `models/gbm/model`, the 3-class Match Winner classifier: trained
+   through LightGBM's core `Dataset`/`Booster` API (`lgb.train`) rather
+   than its scikit-learn-compatible wrapper, matching every other
+   iteratively-fit model in this codebase calling its own fitting library
+   directly. `predict` returns `MatchWinnerProbabilities`, the same
+   interface shape `elo_baseline.EloBaselineParameters.predict` uses for
+   the same reason — no expected-goals intermediate to build one from.
+   `deterministic=True` + `force_row_wise=True` + a fixed seed give it the
+   same reproducibility bar every other `fit` in this codebase meets.
+3. Evaluation integration: LightGBM evaluated alongside Poisson,
+   Dixon-Coles, the bookmaker's own implied probabilities, and the Elo
+   baseline through the unchanged M5 backtest harness
+   (`models.evaluation.evaluate_match_winner_source`) — proving the "same
+   interface" claim end to end, with its own inputs built from two *real*
+   Feature Store definitions (`recent_form`, `elo_ratings`) rather than
+   faked ones. Test-only commit; the harness needed no change to accept a
+   sixth source, matching M8's own precedent. Calibration diagnostics
+   (Brier score, log loss, the 10-bin calibration curve) are exactly what
+   M5's `evaluate()` already returns — nothing new was built for this
+   line of the milestone's scope.
+4. Milestone completion: a small cleanup (an unused `_PROBABILITY_CLAMP`
+   constant in `predict`'s clamp logic, whose docstring described a
+   tolerance check the code never implemented — removed, with its
+   rationale moved to an inline comment at the actual `np.clip` call).
+
+Dependencies: `lightgbm>=4.7.0`. On macOS its compiled extension needs the
+OpenMP runtime at import time (`brew install libomp`) — not something `uv
+sync` can install, noted inline in `pyproject.toml` since a fresh clone
+hits a `dlopen` error at test collection without it. No mypy override
+needed — `lightgbm` ships a `py.typed` marker, unlike `pymc`/`nautilus
+_trader`.
+
+**Not built, and explicitly not this milestone's job:** the
+isotonic-regression/Platt-scaling recalibration `ARCHITECTURE.md` §6
+describes for the ensemble. LightGBM's raw multiclass softmax output is
+already a valid probability triple by construction; combining multiple
+models' raw output after the fact is M10's own commit.
+
+`make check` clean after each commit; 100% coverage on `models/gbm/`.
 
 ### M10 — Ensemble Model
 
