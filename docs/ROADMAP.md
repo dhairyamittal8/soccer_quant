@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v9 — Milestones 1-6 complete, Milestone 7 next
+Status: v10 — Milestones 1-7 complete, Milestone 8 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -251,12 +251,106 @@ capability is proven by its test suite (including an integration test that
 runs all four probability sources through the same harness end to end),
 matching the precedent M3 and M4 set for capability-without-CLI milestones.
 
-### M7 — Extended Data Domains
+### M7 — Extended Data Domains *(complete)*
 
 xG, injuries, suspensions, weather, referee statistics, fixture
 congestion. Each domain follows the M3 pattern: Protocol already
 exists from M2, one concrete adapter implemented here, bronze→silver
 ingestion, feature-store features added in M4's framework.
+
+**Delivered as six commits plus three maintenance commits:**
+
+1. `UnderstatProvider`, a `DataProvider` adapter serving `MATCH_TEAM_STATS`
+   from Understat's embedded per-match JSON, through the existing generic
+   `ingest()` Bronze→Silver pipeline with no new ingestion code.
+2. `xg_form v1` — rolling xG/xGA form, finishing and defensive efficiency
+   (goals versus expected goals), and xG trend. This is the first feature
+   set needing *two* secondary Silver types at once (`MatchTeamStats` and
+   `MatchResult`), which `build.build_feature_frame`'s one-other-type
+   generic cannot express, so it has its own build wiring over the shared
+   `assemble_feature_frame` (see maintenance commit 1).
+3. `FplProvider` serving `PLAYER_AVAILABILITY` from the Fantasy Premier
+   League bootstrap endpoint, plus `player_availability v1` — a squad's
+   injured, suspended and doubtful counts, the unavailable total, and
+   `squad_continuity_14d`, how settled the squad's availability picture is
+   over the preceding fortnight.
+4. `OpenMeteoProvider` serving `WEATHER_OBSERVATION` from Open-Meteo's
+   historical archive, plus `weather_impact v1` — matchday temperature,
+   wind, precipitation and humidity at the venue, and the high-wind and
+   wet-pitch flags derived from them.
+5. `REFEREE_MATCH_STATS` added to the existing football-data.co.uk adapter
+   (ADR-0008's single dataset-parameterised port earning its keep: one more
+   dataset, no new adapter), plus `referee_form v1` — matches officiated,
+   a referee's average yellow cards, red cards and fouls per match, and
+   their home card bias.
+6. Pre-match market features. football-data.co.uk publishes *two* odds
+   snapshots per bookmaker, documented in its own `notes.txt`: a
+   pre-closing set (`B365H`) and, from the 2019-2020 file onward, a closing
+   set (`B365CH`). The adapter previously parsed only the pre-closing
+   columns and stamped them at kickoff — which mislabelled an early price
+   as the closing line, and is the concrete cause of the "may produce no
+   eligible quote for a pre-kickoff prediction" consequence ADR-0010
+   records. Both snapshots are now emitted as two observations in one
+   `OddsQuote` series, which is the shape `schemas/odds.py` was designed
+   for and which ADR-0010 anticipated ("the selector is intentionally a
+   time-series query so it works unchanged when a provider supplies earlier
+   quote snapshots"), so no ADR needed revising. On top of that,
+   `market_odds v1`: de-vigged consensus probabilities, mean overround,
+   best available price per selection, cross-bookmaker probability
+   dispersion, book count, and favourite margin.
+
+**Fixture congestion** was already delivered by M4.5's
+`rest_and_scheduling` (`fixture_congestion_14d`, days since previous
+match, home/away streak, travel flag) and is not duplicated here.
+
+**The pre-closing odds timestamp is an approximation, and is documented as
+one.** football-data.co.uk publishes a collection *schedule* — "betting
+odds for weekend games are collected Friday afternoons, and on Tuesday
+afternoons for midweek games" — but never a per-row timestamp.
+`_pre_closing_observed_at` takes the most recent documented collection
+point strictly before kickoff, which reproduces the weekend/midweek split
+from the calendar alone without having to classify fixtures. It is always
+strictly before kickoff and is a pure function of kickoff, so re-ingesting
+a season file derives the same `OddsQuote` identity rather than minting
+duplicates. The whole of the approximation is one constant,
+`_COLLECTION_LOCAL_TIME` (the chosen midpoint of "afternoon"); nothing
+downstream should read a pre-closing `observed_at` as accurate to better
+than a few hours.
+
+**Three things this milestone deliberately did not build,** despite each
+being adjacent to what it did: *line movement* between the two snapshots
+(real data, but the closing snapshot is observed at kickoff, so a movement
+feature is unavailable at every instant a pre-match model could use it);
+*steam moves* (need intra-day tick data that two snapshots per fixture
+cannot express, and no approximation of the timestamps changes that); and
+*Closing Line Value* (a property of a bet rather than a fixture, and M11
+pricing scope per `ARCHITECTURE.md` §7). Each is recorded in
+`market_odds`'s own module docstring so the reasoning survives next to the
+code.
+
+**Three maintenance commits** landed alongside: extracting
+`assemble_feature_frame` from `build_feature_frame` so `xg_form` could
+share the register/loop/validate wiring rather than duplicate it;
+developer documentation for the xG feature pipeline
+(`docs/FEATURE_STORE_XG_PIPELINE.md`); and property-style invariant tests
+for `scoreline_matrix` and `metrics`. The milestone-completion commit
+additionally consolidated six copies of an in-memory
+`FeatureDefinitionRepository` test fake onto one shared fixture (-157
+lines) and added `test_definition_consistency.py`, which checks the
+invariants no single feature module's suite can see: no two feature sets
+sharing a `(name, version)` Gold partition, and every definition's
+`created_at` stable across reconstruction.
+
+The M2 vocabulary needed only additive extension, as §8.2 predicts and
+neither requiring an ADR: `DatasetType` gained `PLAYER_AVAILABILITY` and
+`REFEREE_MATCH_STATS` (`TEAM_MATCH_STATS` and `WEATHER` were already
+there), and `EntityType` gained `PLAYER_AVAILABILITY`, `REFEREE`, and
+`REFEREE_MATCH_STATS`. No existing member changed meaning, no `Protocol`
+signature changed, and no ADR was superseded. No CLI entrypoint or
+`pipelines/` wiring was built, matching the precedent M3, M4, and M6 set.
+
+`make check` clean after each commit; 100% coverage on every module this
+milestone touches.
 
 ### M8 — Bayesian Hierarchical Poisson
 

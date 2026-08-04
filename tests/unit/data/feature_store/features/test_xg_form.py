@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from soccer_quant.core.exceptions import ImmutabilityError, RecordNotFoundError
+from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.core.types import MatchStatus
 from soccer_quant.data.feature_store.features.xg_form import (
@@ -32,7 +32,9 @@ from soccer_quant.data.feature_store.features.xg_form import (
     team_xg_history,
 )
 from soccer_quant.data.feature_store.ports import PointInTimeView
-from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
 from soccer_quant.data.schemas.observations import MatchTeamStats
 from soccer_quant.data.storage.ports import RecordRepository
@@ -602,41 +604,13 @@ class TestCompute:
         assert row["xga_trend"] == pytest.approx(0.0)  # xGA constant throughout
 
 
-class InMemoryFeatureDefinitionRepository:
-    def __init__(self) -> None:
-        self.registrations: list[FeatureDefinition] = []
-        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
-
-    def register(self, definition: FeatureDefinition) -> None:
-        self.registrations.append(definition)
-        key = (definition.name, definition.version)
-        existing = self._definitions.get(key)
-        if existing is not None:
-            if existing != definition:
-                raise ImmutabilityError(f"{key} already registered differently")
-            return
-        self._definitions[key] = definition
-
-    def get(self, name: str, version: str) -> FeatureDefinition | None:
-        return self._definitions.get((name, version))
-
-    def require(self, name: str, version: str) -> FeatureDefinition:
-        definition = self.get(name, version)
-        if definition is None:
-            raise RecordNotFoundError(f"no definition {name} v{version}")
-        return definition
-
-    def latest(self, name: str) -> FeatureDefinition | None:
-        matching = [d for d in self._definitions.values() if d.name == name]
-        return max(matching, key=lambda d: d.created_at) if matching else None
-
-
 class TestBuildFeatureFrame:
     def test_the_definition_is_registered(
-        self, stats: RecordRepository[MatchTeamStats], results: RecordRepository[MatchResult]
+        self,
+        stats: RecordRepository[MatchTeamStats],
+        results: RecordRepository[MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         build_feature_frame(
             stats=stats,
             results=results,
@@ -648,10 +622,11 @@ class TestBuildFeatureFrame:
         assert definitions.require(NAME, VERSION) == DEFINITION
 
     def test_registering_the_same_definition_twice_is_a_no_op(
-        self, stats: RecordRepository[MatchTeamStats], results: RecordRepository[MatchResult]
+        self,
+        stats: RecordRepository[MatchTeamStats],
+        results: RecordRepository[MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         for _ in range(2):
             build_feature_frame(
                 stats=stats,
@@ -661,17 +636,20 @@ class TestBuildFeatureFrame:
                 as_of=AS_OF,
             )
 
-        assert len(definitions.registrations) == 2  # called twice
-        assert len(definitions._definitions) == 1  # but stored once
+        # Built twice without raising, and still exactly one stored
+        # definition — proven by the conflicting registration below still
+        # being rejected.
+        assert definitions.require(NAME, VERSION) == DEFINITION
+        with pytest.raises(ImmutabilityError):
+            definitions.register(DEFINITION.model_copy(update={"description": "changed"}))
 
     def test_an_entity_with_nothing_computable_is_omitted(
         self,
         stats: RecordRepository[MatchTeamStats],
         results: RecordRepository[MatchResult],
         arsenal: CanonicalId,
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         frame = build_feature_frame(
             stats=stats,
             results=results,
@@ -691,6 +669,7 @@ class TestBuildFeatureFrame:
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
         make_match_team_stats: Callable[..., MatchTeamStats],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         _add_match(
             fixtures,
@@ -707,7 +686,6 @@ class TestBuildFeatureFrame:
             expected_goals=1.2,
             expected_goals_against=0.4,
         )
-        definitions = InMemoryFeatureDefinitionRepository()
 
         frame = build_feature_frame(
             stats=stats,

@@ -33,6 +33,17 @@ comparator and for the same stated reason: ADR-0003's pricing layer (M11,
 this milestone may not implement it early. What a feature module needs is
 a defensible normalization of the market's own opinion, not the pricing
 layer's.
+
+That leaves `models/evaluation.bookmaker_implied_probabilities` sharing
+three lines of normalization with `BookPrices.devigged_probabilities`,
+which was considered for extraction and deliberately left alone: the two
+aggregate *different things*. That comparator takes the latest quote per
+selection across all bookmakers at once — a looser rule, adopted
+knowingly in M6 — while this module keeps each bookmaker's book separate
+because dispersion between books is itself a feature. Unifying them would
+mean changing one of those rules to match the other, which is a behaviour
+change to a shipped milestone dressed up as a refactor. When M11 builds
+the real overround removal, both become its callers.
 """
 
 from __future__ import annotations

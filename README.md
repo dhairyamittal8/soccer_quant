@@ -22,19 +22,33 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 6 are complete: project scaffolding and canonical
+Milestones 1 through 7 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
 rest days, home/away splits, and pre-match Elo ratings — built on top of
 it (M4/M4.5); the Elo rating provider, the canonical `Prediction`
 artifact, a Nautilus catalog projection, and a signal-time backtest engine
-(M5); and the first statistical prediction models — an independent
-Poisson baseline and Dixon-Coles with time-decay weighting and the
-low-score correlation correction, a shared score-line probability matrix
-covering all four v1 markets, and calibration/evaluation against the
-bookmaker's own implied probabilities and an Elo baseline (M6). No
-pricing or risk logic exists yet by design — see the roadmap.
+(M5); the first statistical prediction models — an independent Poisson
+baseline and Dixon-Coles with time-decay weighting and the low-score
+correlation correction, a shared score-line probability matrix covering
+all four v1 markets, and calibration/evaluation against the bookmaker's
+own implied probabilities and an Elo baseline (M6); and the extended data
+domains (M7) — Understat xG, Fantasy Premier League squad availability,
+Open-Meteo matchday weather, referee officiating statistics, and pre-match
+market odds, each with a provider adapter and a point-in-time-correct
+feature set. No pricing or risk logic exists yet by design — see the
+roadmap.
+
+Every feature set is retrieved through the same point-in-time contract, so
+a feature computed "as of `T`" may use only facts the system knew by `T`.
+`market_odds` is the one set where knowledge time alone is not enough: a
+season CSV lands in one ingest, so a fixture's pre-closing and closing
+odds share an ingestion timestamp and must additionally be separated by
+event time. Line movement, steam moves, and Closing Line Value are
+deliberately *not* modelled — see M7 in the roadmap for why each is either
+unavailable when a pre-match model would need it or scoped to the pricing
+layer (M11).
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the

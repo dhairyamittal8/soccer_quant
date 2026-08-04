@@ -23,7 +23,6 @@ from pathlib import Path
 
 import pytest
 
-from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.duckdb_parquet import DuckDbParquetFeatureStore
 from soccer_quant.data.feature_store.features import (
@@ -38,7 +37,9 @@ from soccer_quant.data.feature_store.features import (
     weather_impact,
     xg_form,
 )
-from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
 from soccer_quant.data.schemas.observations import (
     MatchTeamStats,
@@ -56,32 +57,6 @@ AS_OF = datetime(2026, 6, 1, tzinfo=UTC)
 LATE = datetime(2026, 12, 1, tzinfo=UTC)  # after AS_OF
 
 
-class InMemoryFeatureDefinitionRepository:
-    def __init__(self) -> None:
-        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
-
-    def register(self, definition: FeatureDefinition) -> None:
-        key = (definition.name, definition.version)
-        existing = self._definitions.get(key)
-        if existing is not None:
-            if existing != definition:
-                raise ImmutabilityError(f"{key} already registered differently")
-            return
-        self._definitions[key] = definition
-
-    def get(self, name: str, version: str) -> FeatureDefinition | None:
-        return self._definitions.get((name, version))
-
-    def require(self, name: str, version: str) -> FeatureDefinition:
-        definition = self.get(name, version)
-        assert definition is not None
-        return definition
-
-    def latest(self, name: str) -> FeatureDefinition | None:
-        matching = [d for d in self._definitions.values() if d.name == name]
-        return max(matching, key=lambda d: d.created_at) if matching else None
-
-
 class TestRecentFormEndToEnd:
     def test_form_is_published_to_gold_and_readable_point_in_time_correctly(
         self,
@@ -91,6 +66,7 @@ class TestRecentFormEndToEnd:
         arsenal: CanonicalId,
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         early = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([early])
@@ -102,7 +78,6 @@ class TestRecentFormEndToEnd:
         fixtures.add_all([late_fixture])
         results.add_all([make_result(late_fixture, 3, 0, ingested_at=LATE)])
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = build_feature_frame(
             recent_form.DEFINITION,
             recent_form.compute,
@@ -132,11 +107,11 @@ class TestRecentFormEndToEnd:
         arsenal: CanonicalId,
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
         results.add_all([make_result(fixture, 1, 0)])
-        definitions = InMemoryFeatureDefinitionRepository()
         store = DuckDbParquetFeatureStore(tmp_path, recent_form.NAME, recent_form.VERSION)
 
         for _ in range(2):
@@ -164,6 +139,7 @@ class TestRestAndSchedulingEndToEnd:
         arsenal: CanonicalId,
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         early = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([early])
@@ -175,7 +151,6 @@ class TestRestAndSchedulingEndToEnd:
         fixtures.add_all([late_fixture])
         results.add_all([make_result(late_fixture, 3, 0, ingested_at=LATE)])
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = build_feature_frame(
             rest_and_scheduling.DEFINITION,
             rest_and_scheduling.compute,
@@ -215,6 +190,7 @@ class TestHomeAwayEndToEnd:
         arsenal: CanonicalId,
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         home_win = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([home_win])
@@ -226,7 +202,6 @@ class TestHomeAwayEndToEnd:
         fixtures.add_all([late_fixture])
         results.add_all([make_result(late_fixture, 9, 0, ingested_at=LATE)])
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = build_feature_frame(
             home_away.DEFINITION,
             home_away.compute,
@@ -258,6 +233,7 @@ class TestEloEndToEnd:
         ratings: RecordRepository[TeamRating],
         make_fixture: Callable[..., Fixture],
         make_rating: Callable[..., TeamRating],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
@@ -271,7 +247,6 @@ class TestEloEndToEnd:
             ]
         )
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = build_feature_frame(
             elo.DEFINITION,
             elo.compute,
@@ -306,6 +281,7 @@ class TestXgFormEndToEnd:
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
         make_match_team_stats: Callable[..., MatchTeamStats],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         early = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([early])
@@ -336,7 +312,6 @@ class TestXgFormEndToEnd:
             ]
         )
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = xg_form.build_feature_frame(
             stats=stats,
             results=results,
@@ -366,6 +341,7 @@ class TestXgFormEndToEnd:
         make_fixture: Callable[..., Fixture],
         make_result: Callable[..., MatchResult],
         make_match_team_stats: Callable[..., MatchTeamStats],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
@@ -377,7 +353,6 @@ class TestXgFormEndToEnd:
                 )
             ]
         )
-        definitions = InMemoryFeatureDefinitionRepository()
         store = DuckDbParquetFeatureStore(tmp_path, xg_form.NAME, xg_form.VERSION)
 
         for _ in range(2):
@@ -402,6 +377,7 @@ class TestPlayerAvailabilityEndToEnd:
         availability: RecordRepository[PlayerAvailability],
         arsenal: CanonicalId,
         make_player_availability: Callable[..., PlayerAvailability],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         availability.add_all(
             [
@@ -419,7 +395,6 @@ class TestPlayerAvailabilityEndToEnd:
             ]
         )
 
-        definitions = InMemoryFeatureDefinitionRepository()
         # player_availability reuses build_feature_frame directly, its
         # transform simply ignoring the Fixture view -- proving that wiring
         # choice works against the real Gold backend too.
@@ -460,6 +435,7 @@ class TestWeatherImpactEndToEnd:
         weather: RecordRepository[WeatherObservation],
         make_fixture: Callable[..., Fixture],
         make_weather_observation: Callable[..., WeatherObservation],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
@@ -474,7 +450,6 @@ class TestWeatherImpactEndToEnd:
             ]
         )
 
-        definitions = InMemoryFeatureDefinitionRepository()
         # weather_impact reuses build_feature_frame's existing Fixture-plus-
         # one-other generic directly, same shape elo.py already uses.
         frame = build_feature_frame(
@@ -511,6 +486,7 @@ class TestRefereeFormEndToEnd:
         make_fixture: Callable[..., Fixture],
         make_referee_match_stats: Callable[..., RefereeMatchStats],
         referee_id: Callable[[str], CanonicalId],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
@@ -532,7 +508,6 @@ class TestRefereeFormEndToEnd:
             ]
         )
 
-        definitions = InMemoryFeatureDefinitionRepository()
         # referee_form reuses build_feature_frame directly, its transform
         # simply ignoring the Fixture view -- the same wiring choice
         # player_availability makes, proven here against the real Gold
@@ -570,6 +545,7 @@ class TestMarketOddsEndToEnd:
         odds: RecordRepository[OddsQuote],
         make_fixture: Callable[..., Fixture],
         make_book: Callable[..., list[OddsQuote]],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         fixture = make_fixture("Arsenal", "Chelsea", BASE)
         fixtures.add_all([fixture])
@@ -582,7 +558,6 @@ class TestMarketOddsEndToEnd:
         # is months later and knowledge time cannot tell the two apart.
         odds.add_all(make_book(fixture, "Bet365", (1.10, 12.0, 20.0), BASE))
 
-        definitions = InMemoryFeatureDefinitionRepository()
         # market_odds reuses build_feature_frame's Fixture-plus-one-other
         # generic directly, the same shape weather_impact and elo use.
         frame = build_feature_frame(
@@ -617,6 +592,7 @@ class TestMarketOddsEndToEnd:
         odds: RecordRepository[OddsQuote],
         make_fixture: Callable[..., Fixture],
         make_book: Callable[..., list[OddsQuote]],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         # An older season file carries no closing columns and, for some
         # rows, no usable pre-closing ones either. Producing no row is the
@@ -626,7 +602,6 @@ class TestMarketOddsEndToEnd:
         fixtures.add_all([fixture])
         odds.add_all(make_book(fixture, "Bet365", (1.85, 3.60, 4.20), BASE))
 
-        definitions = InMemoryFeatureDefinitionRepository()
         frame = build_feature_frame(
             market_odds.DEFINITION,
             market_odds.compute,

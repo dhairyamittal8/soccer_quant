@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from soccer_quant.core.exceptions import ImmutabilityError, RecordNotFoundError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.features.build import build_feature_frame
 from soccer_quant.data.feature_store.features.weather_impact import (
@@ -23,7 +22,9 @@ from soccer_quant.data.feature_store.features.weather_impact import (
     compute,
 )
 from soccer_quant.data.feature_store.ports import PointInTimeView
-from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.fixture import Fixture
 from soccer_quant.data.schemas.observations import WeatherObservation
 from soccer_quant.data.storage.ports import RecordRepository
@@ -224,37 +225,6 @@ class TestCompute:
         assert compute(*_views(fixtures, weather, AS_OF), fixture.canonical_id) is None
 
 
-class _InMemoryFeatureDefinitionRepository:
-    """Matches `test_build.py`'s own fake exactly, so this test proves
-    `weather_impact` composes with the real `FeatureDefinitionRepository`
-    contract, not a weaker stand-in."""
-
-    def __init__(self) -> None:
-        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
-
-    def register(self, definition: FeatureDefinition) -> None:
-        key = (definition.name, definition.version)
-        existing = self._definitions.get(key)
-        if existing is not None:
-            if existing != definition:
-                raise ImmutabilityError(f"{key} already registered differently")
-            return
-        self._definitions[key] = definition
-
-    def get(self, name: str, version: str) -> FeatureDefinition | None:
-        return self._definitions.get((name, version))
-
-    def require(self, name: str, version: str) -> FeatureDefinition:
-        definition = self.get(name, version)
-        if definition is None:
-            raise RecordNotFoundError(f"no definition {name} v{version}")
-        return definition
-
-    def latest(self, name: str) -> FeatureDefinition | None:
-        matching = [d for d in self._definitions.values() if d.name == name]
-        return max(matching, key=lambda d: d.created_at) if matching else None
-
-
 class TestBuildFeatureFrameWiring:
     def test_weather_impact_reuses_the_shared_fixture_plus_one_other_wiring(
         self,
@@ -262,6 +232,7 @@ class TestBuildFeatureFrameWiring:
         weather: RecordRepository[WeatherObservation],
         make_fixture: Callable[..., Fixture],
         make_weather_observation: Callable[..., WeatherObservation],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         # Unlike xg_form/player_availability, weather_impact needs no new
         # build wiring at all: Fixture + one other Silver type is exactly
@@ -270,7 +241,6 @@ class TestBuildFeatureFrameWiring:
         fixture = make_fixture("Arsenal", "Chelsea", T0)
         fixtures.add_all([fixture])
         weather.add_all([make_weather_observation(fixture, T0, temperature_c=18.0)])
-        definitions = _InMemoryFeatureDefinitionRepository()
 
         frame = build_feature_frame(
             DEFINITION,

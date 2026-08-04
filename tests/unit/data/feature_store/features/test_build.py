@@ -15,44 +15,18 @@ from typing import Any
 
 import pytest
 
-from soccer_quant.core.exceptions import ImmutabilityError, RecordNotFoundError
+from soccer_quant.core.exceptions import ImmutabilityError
 from soccer_quant.core.identifiers import CanonicalId, EntityType
 from soccer_quant.data.feature_store.features.build import build_feature_frame
-from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinition,
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.fixture import Fixture, MatchResult
 from soccer_quant.data.storage.ports import RecordRepository
 
 AS_OF = datetime(2026, 6, 1, tzinfo=UTC)
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
-
-
-class InMemoryFeatureDefinitionRepository:
-    def __init__(self) -> None:
-        self.registrations: list[FeatureDefinition] = []
-        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
-
-    def register(self, definition: FeatureDefinition) -> None:
-        self.registrations.append(definition)
-        key = (definition.name, definition.version)
-        existing = self._definitions.get(key)
-        if existing is not None:
-            if existing != definition:
-                raise ImmutabilityError(f"{key} already registered differently")
-            return
-        self._definitions[key] = definition
-
-    def get(self, name: str, version: str) -> FeatureDefinition | None:
-        return self._definitions.get((name, version))
-
-    def require(self, name: str, version: str) -> FeatureDefinition:
-        definition = self.get(name, version)
-        if definition is None:
-            raise RecordNotFoundError(f"no definition {name} v{version}")
-        return definition
-
-    def latest(self, name: str) -> FeatureDefinition | None:
-        matching = [d for d in self._definitions.values() if d.name == name]
-        return max(matching, key=lambda d: d.created_at) if matching else None
 
 
 def _definition(**overrides: Any) -> FeatureDefinition:
@@ -71,9 +45,11 @@ def _definition(**overrides: Any) -> FeatureDefinition:
 
 class TestBuildFeatureFrame:
     def test_the_definition_is_registered(
-        self, fixtures: RecordRepository[Fixture], results: RecordRepository[MatchResult]
+        self,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
         definition = _definition()
 
         build_feature_frame(
@@ -89,9 +65,11 @@ class TestBuildFeatureFrame:
         assert definitions.require("double", "v1") == definition
 
     def test_registering_the_same_definition_twice_is_a_no_op(
-        self, fixtures: RecordRepository[Fixture], results: RecordRepository[MatchResult]
+        self,
+        fixtures: RecordRepository[Fixture],
+        results: RecordRepository[MatchResult],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
         definition = _definition()
 
         for _ in range(2):
@@ -105,17 +83,21 @@ class TestBuildFeatureFrame:
                 as_of=AS_OF,
             )
 
-        assert len(definitions.registrations) == 2  # called twice
-        assert len(definitions._definitions) == 1  # but stored once
+        # Building twice did not raise, and exactly one definition is
+        # stored: a *conflicting* definition under the same name and
+        # version is still rejected, which it could not be if the second
+        # build had overwritten the first.
+        assert definitions.require("double", "v1") == definition
+        with pytest.raises(ImmutabilityError):
+            definitions.register(_definition(description="something else"))
 
     def test_an_entity_with_nothing_computable_is_omitted(
         self,
         fixtures: RecordRepository[Fixture],
         results: RecordRepository[MatchResult],
         arsenal: CanonicalId,
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         frame = build_feature_frame(
             _definition(),
             lambda _f, _r, _entity_id: None,
@@ -133,9 +115,8 @@ class TestBuildFeatureFrame:
         fixtures: RecordRepository[Fixture],
         results: RecordRepository[MatchResult],
         arsenal: CanonicalId,
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         frame = build_feature_frame(
             _definition(),
             lambda _f, _r, _entity_id: {"doubled": 4.0},
@@ -158,9 +139,8 @@ class TestBuildFeatureFrame:
         fixtures: RecordRepository[Fixture],
         results: RecordRepository[MatchResult],
         arsenal: CanonicalId,
+        definitions: FeatureDefinitionRepository,
     ) -> None:
-        definitions = InMemoryFeatureDefinitionRepository()
-
         with pytest.raises(ValueError, match="doubled"):
             build_feature_frame(
                 _definition(),

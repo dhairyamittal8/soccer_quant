@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from soccer_quant.core.exceptions import ImmutabilityError, RecordNotFoundError
 from soccer_quant.core.identifiers import CanonicalId
 from soccer_quant.data.feature_store.features.build import build_feature_frame
 from soccer_quant.data.feature_store.features.referee_form import (
@@ -21,7 +20,9 @@ from soccer_quant.data.feature_store.features.referee_form import (
     compute,
 )
 from soccer_quant.data.feature_store.ports import PointInTimeView
-from soccer_quant.data.feature_store.registry import FeatureDefinition
+from soccer_quant.data.feature_store.registry import (
+    FeatureDefinitionRepository,
+)
 from soccer_quant.data.schemas.fixture import Fixture
 from soccer_quant.data.schemas.observations import RefereeMatchStats
 from soccer_quant.data.storage.ports import RecordRepository
@@ -204,37 +205,6 @@ class TestCompute:
         )
 
 
-class _InMemoryFeatureDefinitionRepository:
-    """Matches `test_build.py`'s own fake exactly, so this test proves
-    `referee_form` composes with the real `FeatureDefinitionRepository`
-    contract, not a weaker stand-in."""
-
-    def __init__(self) -> None:
-        self._definitions: dict[tuple[str, str], FeatureDefinition] = {}
-
-    def register(self, definition: FeatureDefinition) -> None:
-        key = (definition.name, definition.version)
-        existing = self._definitions.get(key)
-        if existing is not None:
-            if existing != definition:
-                raise ImmutabilityError(f"{key} already registered differently")
-            return
-        self._definitions[key] = definition
-
-    def get(self, name: str, version: str) -> FeatureDefinition | None:
-        return self._definitions.get((name, version))
-
-    def require(self, name: str, version: str) -> FeatureDefinition:
-        definition = self.get(name, version)
-        if definition is None:
-            raise RecordNotFoundError(f"no definition {name} v{version}")
-        return definition
-
-    def latest(self, name: str) -> FeatureDefinition | None:
-        matching = [d for d in self._definitions.values() if d.name == name]
-        return max(matching, key=lambda d: d.created_at) if matching else None
-
-
 class TestBuildFeatureFrameWiring:
     def test_referee_form_reuses_the_shared_fixture_plus_one_other_wiring(
         self,
@@ -243,6 +213,7 @@ class TestBuildFeatureFrameWiring:
         make_fixture: Callable[..., Fixture],
         make_referee_match_stats: Callable[..., RefereeMatchStats],
         referee_id: Callable[[str], CanonicalId],
+        definitions: FeatureDefinitionRepository,
     ) -> None:
         # Like player_availability, referee_form needs no new build wiring:
         # it reads no Fixture data at all, so build.build_feature_frame's
@@ -252,7 +223,6 @@ class TestBuildFeatureFrameWiring:
         referee_stats.add_all(
             [make_referee_match_stats(fixture, "Michael Oliver", home_yellow_cards=2)]
         )
-        definitions = _InMemoryFeatureDefinitionRepository()
         oliver_id = referee_id("Michael Oliver")
 
         frame = build_feature_frame(
