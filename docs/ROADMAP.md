@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v12 — Milestones 1-9 complete, Milestone 10 next
+Status: v13 — Milestones 1-10 complete, Milestone 11 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -465,10 +465,67 @@ models' raw output after the fact is M10's own commit.
 
 `make check` clean after each commit; 100% coverage on `models/gbm/`.
 
-### M10 — Ensemble Model
+### M10 — Ensemble Model *(complete)*
 
 Calibrated stacking/blending of Elo, Dixon-Coles, Bayesian, and
 LightGBM outputs. This becomes the model pricing consumes.
+
+**Delivered as two commits**, after re-confirming against this section and
+every `ARCHITECTURE.md` §6/ADR reference before each that no third
+component was left undefined:
+
+1. `models/ensemble/model.py`, the stacking model itself. §6 offers two
+   named alternatives per half of "calibrated stacking/blending... isotonic
+   regression or Platt scaling on held-out data" without picking one;
+   resolved before writing code (stacking over blending, Platt scaling
+   over isotonic regression — isotonic regression is inherently 1-D and
+   cannot take four sources' probabilities as input directly, while Platt
+   scaling generalizes to a multi-source logistic combiner naturally). The
+   result is a diagonal softmax stacking model: each output category's
+   logit is a linear combination of only the four sources' own probability
+   for that same category — the literal generalization of Platt scaling's
+   one-score-in-one-probability-out shape to *n* scores of the same
+   category, not a dense 12-input multinomial classifier reinventing what
+   each source's own softmax already encoded internally. Identifiability
+   resolved by fixing AWAY as the reference category (weights and
+   intercept exactly `0.0`), the same shape of non-identifiability
+   `dixon_coles.model.fit`'s docstring describes for attack/defence,
+   resolved the same way. Fit via `scipy.optimize.minimize` (`Nelder-Mead`),
+   matching `elo_baseline`'s choice, with a small L2 penalty on the source
+   weights added after a prototype run surfaced a real failure mode: an
+   unregularized fit against a near-perfectly-informative source has no
+   finite maximum-likelihood optimum, so the optimizer diverges to an
+   arbitrarily large, non-generalizing weight rather than failing loudly —
+   the same failure mode Platt's original 1999 paper is itself regularized
+   against.
+2. Evaluation integration: the fitted ensemble evaluated alongside its
+   four individual sources through the unchanged M5 backtest harness,
+   proving the "calibrated... on held-out data" requirement empirically
+   rather than asserting it. This needed a genuine third time window, not
+   the two-window train/eval split every prior evaluation-integration test
+   (M6/M8/M9) uses — the ensemble is itself a fitted model, and "held out"
+   for it specifically means fixtures none of the four base models were
+   themselves trained on, so a second, disjoint window computes those four
+   already-fixed models' predictions to fit the ensemble's stacking
+   weights, and a third evaluates the result. Caught and fixed before
+   committing: an early draft would have silently starved LightGBM's
+   `recent_form` feature to `NaN` across that second and third window (an
+   empty results repository passed to `recent_form.compute` instead of the
+   real one) — the same gap `test_m9_evaluation_integration.py`'s own
+   `elo_ratings` source fell into (a rating dated after the cutoff that
+   mattered). Fixed, with a direct non-NaN assertion added so it cannot
+   regress silently.
+
+No third component was found in `ROADMAP.md`, `ARCHITECTURE.md`, or any
+ADR beyond the stacking model and its calibration validation — re-checked
+explicitly before starting a third commit, per this milestone's own rule
+against pulling M11 scope ("this becomes the model pricing consumes")
+forward. `models/ensemble/`'s `predict` interface is intentionally
+source-name-agnostic (`Mapping[str, MatchWinnerProbabilities]`), so no
+change was needed to accept it as a sixth `models.evaluation
+.evaluate_match_winner_source` participant.
+
+`make check` clean after each commit; 100% coverage on `models/ensemble/`.
 
 ### M11 — Pricing Layer
 

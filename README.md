@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 9 are complete: project scaffolding and canonical
+Milestones 1 through 10 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -47,8 +47,12 @@ engineering pipeline that joins every Feature Store definition
 legitimately resolvable before kickoff into one row per fixture, trained
 through LightGBM's core `Dataset`/`Booster` API and evaluated alongside
 Poisson, Dixon-Coles, the bookmaker, and the Elo baseline through the
-same unchanged M5 harness. No pricing or risk logic exists yet by design
-— see the roadmap.
+same unchanged M5 harness (M9); and a calibrated stacking ensemble over
+the Elo baseline, Dixon-Coles, the Bayesian model, and LightGBM (M10) —
+the platform's first model that combines other models' output rather
+than raw match data, and "the model pricing actually consumes"
+(ARCHITECTURE.md §6) once the pricing layer exists. No pricing or risk
+logic exists yet by design — see the roadmap.
 
 The Bayesian model is the first in this platform to expose a full
 posterior rather than a point estimate: `expected_goals` returns the
@@ -66,10 +70,22 @@ feature set's join key (`referee_id`) is only known from the post-match
 `RefereeMatchStats` record, and no provider in this system supplies a
 pre-match referee assignment, so including it would resolve a training
 row's join key from the very outcome a real pre-match prediction cannot
-see yet. Its raw softmax output is a valid probability triple by
-construction, but is not the isotonic/Platt recalibration
-`ARCHITECTURE.md` §6 describes for the ensemble — that combines multiple
-models' output after the fact and is M10's own job.
+see yet.
+
+The ensemble picks stacking over blending and Platt scaling over isotonic
+regression — `ARCHITECTURE.md` §6 names both pairs as alternatives without
+choosing. Isotonic regression is inherently one-dimensional and cannot
+take four sources' probabilities as input directly; Platt scaling
+generalizes naturally to a multi-source logistic combiner instead. Each
+output category's logit is a linear combination of only the four sources'
+own probability for that same category (a diagonal, not dense, combiner)
+— the literal generalization of Platt's one-score-in-one-probability-out
+shape to several scores of the same category. Fitting it needed a genuine
+third, disjoint time window beyond the usual train/eval split every
+earlier model's own evaluation test uses: the ensemble is itself a fitted
+model, and its own held-out data must be fixtures none of its four inputs
+were themselves trained on, or its fitted weights would overstate how
+well the combination generalizes.
 
 Every feature set is retrieved through the same point-in-time contract, so
 a feature computed "as of `T`" may use only facts the system knew by `T`.
