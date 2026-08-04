@@ -89,20 +89,6 @@ in particular, which a test on a much smaller synthetic dataset must lower
 to let the model split at all.
 """
 
-_PROBABILITY_CLAMP = 1e-9
-"""How far outside `[0, 1]` a `Booster` prediction is tolerated before
-`predict` clamps it back in.
-
-Softmax output should already lie in `[0, 1]` and sum to 1, but LightGBM's
-C++ core computes it in a different floating-point path than Python's own
-arithmetic verifies it in, so a value can land a few ULPs outside the
-closed interval (e.g. `1.0000000000000002`). `MatchWinnerProbabilities`'s
-own `__post_init__` would reject that as a modelling error; clamping here
-is recognising it as roundoff instead, the same role `models.evaluation
-._MIN_PREDICTED_PROBABILITY` plays for a probability that legitimately
-underflows to exactly 0.0.
-"""
-
 
 @dataclass(frozen=True, slots=True)
 class LightGBMMatchWinnerModel:
@@ -135,6 +121,15 @@ class LightGBMMatchWinnerModel:
         )
         raw = self.booster.predict(row)
         probabilities = np.asarray(raw)[0]
+        # Softmax output should already lie in [0, 1] and sum to 1, but
+        # LightGBM's C++ core computes it in a different floating-point
+        # path than Python's own arithmetic verifies it in, so a value can
+        # land a few ULPs outside the closed interval (e.g.
+        # 1.0000000000000002). MatchWinnerProbabilities's own
+        # __post_init__ would reject that as a modelling error; clamping
+        # here is recognising it as roundoff instead, the same role
+        # models.evaluation._MIN_PREDICTED_PROBABILITY plays for a
+        # probability that legitimately underflows to exactly 0.0.
         clamped = np.clip(probabilities, 0.0, 1.0)
 
         return MatchWinnerProbabilities(
