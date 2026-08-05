@@ -1,6 +1,6 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v13 — Milestones 1-10 complete, Milestone 11 next
+Status: v14 — Milestones 1-11 complete, Milestone 12 next
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -527,7 +527,7 @@ change was needed to accept it as a sixth `models.evaluation
 
 `make check` clean after each commit; 100% coverage on `models/ensemble/`.
 
-### M11 — Pricing Layer
+### M11 — Pricing Layer *(complete)*
 
 Implied probability extraction, overround removal (proportional and
 Shin's method), expected value, and Closing Line Value tracking
@@ -538,6 +538,77 @@ BTTS.** Asian Handicap and Draw No Bet follow once these three are priced and
 calibrated; Correct Score is future work. Settlement semantics (void on Draw
 No Bet, push and half-win/half-lose on Asian Handicap lines) are implemented
 here against the M2 taxonomy.
+
+**Delivered as four commits:**
+
+1. `pricing/overround.py`: implied probability extraction
+   (`raw_implied_probabilities`) and both overround-removal methods
+   §7 names — proportional (the simplest, and the one every existing
+   comparator in this codebase already used) and Shin's (1992, 1993),
+   solving for the insider-trading proportion `z` and the resulting
+   probabilities jointly via `scipy.optimize.brentq`. Market-agnostic by
+   design: both operate on a bare `Sequence[DecimalOdds]`, one price per
+   selection in a book of any size >= 2, so the same functions serve
+   Match Winner's 3-way book and Over/Under's and BTTS's 2-way books
+   without a market-specific branch. Validated against
+   [mberk/shin](https://github.com/mberk/shin)'s own published worked
+   examples (§8.5's evidentiary bar), not merely "it runs".
+2. `pricing/expected_value.py`: `expected_values`, pairing a model's own
+   probability with a book's raw prices to produce `market_probability`
+   (via Commit 1's overround removal), `edge`
+   (`model_probability - market_probability`), and the actual
+   `expected_value` (`model_probability * price - 1`) per selection. The
+   payout side is non-negotiable raw price — a de-vigged "fair"
+   probability is not a price anyone will pay at, so it cannot enter a
+   payout calculation; only `market_probability`/`edge` depend on
+   Commit 1's devigging.
+3. `pricing/clv.py`: `track_closing_line_value`, built directly on the M5
+   backtest engine rather than duplicating any of it — its input is
+   `backtest.engine.PredictionOutcome`, whose `signal_time_quote` already
+   resolved the ADR-0010 signal-time price and bookmaker. The closing
+   price is the latest same-fixture/runner/bookmaker `OddsQuote` observed
+   strictly before kickoff, the one definition `schemas/odds.py` reserves
+   for it ("Closing price is derived — the last observation before
+   kickoff — rather than stored"). `clv = signal_price / closing_price - 1`
+   on the raw price, mirroring Commit 2's payout-side rule; positive means
+   the bettor's price beat the close, the primary metric §7 names for
+   genuine edge over short-run P&L.
+4. `pricing/settlement.py`: `settle`/`settle_outcome`/`settle_outcomes`,
+   resolving a `Prediction`'s runner against a `MatchResult` and computing
+   the return on a staked bet, for the three markets ADR-0003 actually
+   prices in v1. All three resolve `core.markets.SettlementRule.WIN_LOSE` —
+   Match Winner and BTTS by definition, Over/Under only because 2.5 is
+   v1's sole line and a half line cannot push — so this commit settles
+   `WIN_LOSE` only, gated by two checks against the M2 taxonomy itself
+   (`Market.phase is MarketPhase.V1`, rejecting Asian Handicap/Draw No Bet
+   outright even where a specific line would itself reduce to `WIN_LOSE`;
+   `Market.settlement_rule is SettlementRule.WIN_LOSE`, rejecting a v1
+   runner fed a line this module cannot settle) rather than a hand-written
+   market-type list that could drift from `core.markets`. `settle_outcome`
+   reuses a `PredictionOutcome` directly for the Match Winner case
+   `backtest.engine.evaluate` actually produces; `settle` accepts a
+   prediction/price/result directly for Over/Under and BTTS, which
+   `evaluate()` does not evaluate (M5's own documented scope).
+
+**Void on Draw No Bet and push/half-win/half-lose on Asian Handicap were
+not implemented, correcting this section's original wording.** Both are
+real `SettlementRule` members the M2 taxonomy already declares, and
+`settlement.py`'s two-check design (phase, then settlement rule) is built
+so widening it to them is additive, not a rewrite — but Asian Handicap and
+Draw No Bet are themselves `MarketPhase.LATER`, out of v1's own scope per
+this section's first paragraph and ADR-0003. Implementing their settlement
+math ahead of pricing either market would be exactly the "no betting
+models before their designated milestone" the roadmap's governing rules
+forbid; it is real work for whichever milestone prices them.
+
+`make check` clean after each commit; 100% coverage on `pricing/overround.py`,
+`pricing/expected_value.py`, `pricing/clv.py`, and `pricing/settlement.py`.
+Test-fixture cleanup at completion: `tests/integration/pricing/`'s
+`InMemoryRecordRepository` fake and its `Fixture`/`MatchResult` builders had
+been duplicated identically across the CLV and settlement integration
+suites; consolidated into one local `conftest.py`, the same move M7's
+completion commit made for a `FeatureDefinitionRepository` fake duplicated
+across six files.
 
 ### M12 — Risk & Staking Layer
 

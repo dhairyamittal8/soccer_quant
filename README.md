@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 10 are complete: project scaffolding and canonical
+Milestones 1 through 11 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -51,8 +51,16 @@ same unchanged M5 harness (M9); and a calibrated stacking ensemble over
 the Elo baseline, Dixon-Coles, the Bayesian model, and LightGBM (M10) —
 the platform's first model that combines other models' output rather
 than raw match data, and "the model pricing actually consumes"
-(ARCHITECTURE.md §6) once the pricing layer exists. No pricing or risk
-logic exists yet by design — see the roadmap.
+(ARCHITECTURE.md §6); and the pricing layer (M11) — implied probability
+extraction and overround removal via both proportional and Shin's method,
+expected value of a model's probability against a book's raw prices,
+Closing Line Value tracking built directly on the M5 backtest engine's
+signal-time-evaluated outcomes, and settlement for the three markets v1
+actually prices (Match Winner, Over/Under 2.5, Both Teams To Score),
+gated against the M2 taxonomy's own `MarketPhase`/`SettlementRule` so
+Asian Handicap and Draw No Bet — real taxonomy members, but out of v1
+scope — are rejected rather than guessed at. No risk or staking logic
+exists yet by design — see the roadmap.
 
 The Bayesian model is the first in this platform to expose a full
 posterior rather than a point estimate: `expected_goals` returns the
@@ -92,10 +100,13 @@ a feature computed "as of `T`" may use only facts the system knew by `T`.
 `market_odds` is the one set where knowledge time alone is not enough: a
 season CSV lands in one ingest, so a fixture's pre-closing and closing
 odds share an ingestion timestamp and must additionally be separated by
-event time. Line movement, steam moves, and Closing Line Value are
-deliberately *not* modelled — see M7 in the roadmap for why each is either
-unavailable when a pre-match model would need it or scoped to the pricing
-layer (M11).
+event time. Line movement and steam moves are deliberately *not*
+modelled in `market_odds` — see M7 in the roadmap for why each is
+unavailable when a pre-match model would need it. Closing Line Value was
+the third thing `market_odds` deliberately left out, as a property of a
+bet rather than of a fixture; it now lives in the pricing layer
+(`pricing/clv.py`, M11), built directly on the M5 backtest engine's own
+signal-time price selection.
 
 Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
 consumed unmodified and confined behind a single integration package so the
