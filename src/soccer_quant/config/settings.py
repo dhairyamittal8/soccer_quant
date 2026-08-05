@@ -115,6 +115,27 @@ class StorageSettings(BaseModel):
         return self.data_root / "quarantine"
 
 
+class StakingSettings(BaseModel):
+    """The default Kelly fraction, per ADR-0004.
+
+    "The Kelly fraction is configuration, not code" (ARCHITECTURE.md §7.1)
+    is one of that section's three structural, non-negotiable properties —
+    tuning it must never require a redeploy. `risk.staking.default_policy`
+    is the sole consumer, resolving this into a `FractionalKelly` instance;
+    nothing here computes a stake itself.
+
+    25% is the same figure in every environment today (ADR-0004's default,
+    "a starting point, not a conclusion" to be revisited against live
+    calibration data), so it is not yet overridden per `configs/*.yaml` the
+    way `logging.level` is — unlike that field, there is no environment-
+    specific value to set until live calibration exists. Overriding it
+    remains one `SOCCER_QUANT_STAKING__KELLY_FRACTION` environment variable
+    away, without editing this default.
+    """
+
+    kelly_fraction: float = Field(default=0.25, gt=0.0, le=1.0)
+
+
 class Settings(BaseSettings):
     """Root application configuration, assembled from the layered sources above."""
 
@@ -122,6 +143,7 @@ class Settings(BaseSettings):
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
+    staking: StakingSettings = Field(default_factory=StakingSettings)
 
     model_config = SettingsConfigDict(
         env_prefix="SOCCER_QUANT_",

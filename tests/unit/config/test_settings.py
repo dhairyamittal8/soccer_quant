@@ -15,7 +15,12 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from soccer_quant.config.settings import DatabaseSettings, Settings, StorageSettings
+from soccer_quant.config.settings import (
+    DatabaseSettings,
+    Settings,
+    StakingSettings,
+    StorageSettings,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -86,3 +91,28 @@ class TestStorageSettings:
         assert storage.bronze_dir == Path("/var/data/soccer_quant/bronze")
         assert storage.silver_dir == Path("/var/data/soccer_quant/silver")
         assert storage.gold_dir == Path("/var/data/soccer_quant/gold")
+
+
+class TestStakingSettings:
+    def test_defaults_to_twenty_five_percent_kelly_per_adr_0004(self) -> None:
+        assert StakingSettings().kelly_fraction == 0.25
+
+    def test_zero_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            StakingSettings(kelly_fraction=0.0)
+
+    def test_above_one_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            StakingSettings(kelly_fraction=1.5)
+
+    def test_settings_exposes_staking_with_the_adr_0004_default(self) -> None:
+        settings = Settings()
+
+        assert settings.staking.kelly_fraction == 0.25
+
+    def test_env_var_overrides_the_kelly_fraction(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_STAKING__KELLY_FRACTION", "0.5")
+
+        settings = Settings()
+
+        assert settings.staking.kelly_fraction == 0.5
