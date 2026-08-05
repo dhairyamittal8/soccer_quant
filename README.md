@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 11 are complete: project scaffolding and canonical
+Milestones 1 through 12 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -59,19 +59,36 @@ signal-time-evaluated outcomes, and settlement for the three markets v1
 actually prices (Match Winner, Over/Under 2.5, Both Teams To Score),
 gated against the M2 taxonomy's own `MarketPhase`/`SettlementRule` so
 Asian Handicap and Draw No Bet — real taxonomy members, but out of v1
-scope — are rejected rather than guessed at. No risk or staking logic
-exists yet by design — see the roadmap.
+scope — are rejected rather than guessed at; and the risk and staking
+layer (M12) — staking policies behind one interface (full Kelly, 50%
+Kelly, 25% Kelly by default, flat staking, and arbitrary custom ones),
+Monte Carlo bankroll simulation and Risk of Ruin, the five portfolio risk
+metrics (Sharpe, Sortino, maximum drawdown, VaR, CVaR), and the
+independent risk gate over our own `Order`/`Position`/`RiskLimit` types.
+
+**That completes the research-and-sizing platform**: a prediction can now
+be traced end to end from raw vendor data through point-in-time features,
+a calibrated ensemble, a de-vigged price and expected value, a proposed
+stake, and an independently-imposed risk limit. What remains on the
+roadmap (M13-M15) is the operational layer — a model registry, the
+live/paper trading loop, and production monitoring — not the quantitative
+core.
 
 The Bayesian model is the first in this platform to expose a full
 posterior rather than a point estimate: `expected_goals` returns the
 posterior-mean expected goals for a fixture, composing with
 `scoreline_matrix`/`models.evaluation` exactly like the Poisson and
 Dixon-Coles point estimates do, while `expected_goals_samples` exposes
-every posterior draw for a future posterior-based staking policy (M12,
-ADR-0004) to consume without refitting. Partial pooling — shrinking a
-team's fitted strength toward the league mean in proportion to how little
-its own data supports it — is what addresses the small-sample problem an
-early-season flat model has no way to mitigate (ARCHITECTURE.md §8.4).
+every posterior draw for a posterior-based staking policy to consume
+without refitting. M12's staking layer deliberately does not yet include
+one: ADR-0004 rejects posterior sizing as the *default* in favour of a
+25% Kelly fraction until live calibration data exists over a meaningful
+sample, and `StakingPolicy` is a pluggable interface precisely so adding
+it later is a new implementation rather than a redesign. Partial pooling —
+shrinking a team's fitted strength toward the league mean in proportion to
+how little its own data supports it — is what addresses the small-sample
+problem an early-season flat model has no way to mitigate
+(ARCHITECTURE.md §8.4).
 
 LightGBM's `referee_form` gap is deliberate, not an oversight: that
 feature set's join key (`referee_id`) is only known from the post-match

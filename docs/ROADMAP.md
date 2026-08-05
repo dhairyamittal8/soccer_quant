@@ -1,6 +1,9 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v14 — Milestones 1-11 complete, Milestone 12 next
+Status: v15 — Milestones 1-12 complete (the research-and-sizing platform is
+whole: data, features, models, pricing, staking, and risk). Milestones 13-15
+are the operational layer — model registry, live/paper trading loop, and
+production monitoring — and remain future work.
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -610,7 +613,7 @@ suites; consolidated into one local `conftest.py`, the same move M7's
 completion commit made for a `FeatureDefinitionRepository` fake duplicated
 across six files.
 
-### M12 — Risk & Staking Layer
+### M12 — Risk & Staking Layer *(complete)*
 
 Staking policies behind one interface — full Kelly, 50% Kelly, **25% Kelly
 (default)**, flat staking, and custom (ADR-0004) — with the Kelly fraction as
@@ -622,6 +625,97 @@ risk rules are pure objects over our own types that `integrations/nautilus/`
 wires into the engine's non-bypassable event path (`ARCHITECTURE.md` §3.1).
 Correlation rules must treat multiple markets on the same fixture as
 correlated exposure, not diversification.
+
+**Delivered as four commits:**
+
+1. `risk/staking.py`: the `StakingPolicy` interface and ADR-0004's four
+   implementations — `FullKelly`, `FractionalKelly` (25% default), and
+   `FlatStaking`, plus the "custom" extensibility a structural `Protocol`
+   gives for free. Builds on M11 by taking a
+   `pricing.expected_value.ExpectedValue` directly rather than re-deriving
+   edge: the classic decimal-odds Kelly fraction
+   `f* = p - (1-p)/(price-1)` is algebraically
+   `expected_value / (price - 1)` once `expected_value` is expanded to
+   `p*price - 1` (§7's own definition), so staking reshapes the number M11
+   commit 2 already produces instead of computing a second, potentially
+   diverging one. `f*` is proven `<= 1` for any valid probability/price in
+   the module docstring, so only the lower bound (a non-positive edge)
+   needs clamping. `StakingPolicy` is the domain layer's first
+   `runtime_checkable Protocol` — `models/` and `pricing/` swap
+   implementations via a plain `Callable` parameter
+   (`expected_values`' own `devig` argument) because those choices are
+   closed and first-party; staking is the first concept an ADR explicitly
+   requires *arbitrary, externally-supplied* implementations to satisfy,
+   which is what earns the heavier interface. The Kelly fraction lives in
+   `config.settings.StakingSettings`, making it configuration rather than
+   code per §7.1's own non-negotiable property.
+2. `risk/simulation.py`: Monte Carlo bankroll simulation and Risk of Ruin,
+   in two modes sharing one bankroll-stepping primitive.
+   `replay_bankroll` is deterministic — it walks a real, already-settled
+   `SettledBet` sequence using its actual historical outcome, re-sizing
+   under whatever policy is passed in, which is exactly ADR-0004's
+   "backtests should report results across policies... on the same bet
+   sequence." `monte_carlo_bankroll_simulation` is stochastic, drawing a
+   fresh win/lose per opportunity from `model_probability` across many
+   independent paths, because Risk of Ruin asks for the *distribution* of
+   possible trajectories, not a replay of the one history that happened —
+   which is why `evaluations_from_settled_bets` deliberately extracts only
+   `model_probability` and `price` from a settled bet and never `.won`.
+   Ruin is bankroll reaching a configurable threshold, checked after every
+   bet, and a path stops there: not an invented rule, but one Commit 1
+   already enforces, since every `StakingPolicy` raises on a non-positive
+   bankroll.
+3. `risk/metrics.py`: the five portfolio metrics §7 names — Sharpe (1966),
+   Sortino (Sortino & van der Meer 1991), maximum drawdown, VaR, and CVaR
+   (expected shortfall, Rockafellar & Uryasev 2000) — each a specific,
+   citable convention rather than an arbitrary one, and exactly these five.
+   Two return series feed them on purpose: realized per-bet ROI from a
+   completed backtest, and simulated per-path ROI from Commit 2's own
+   distribution. Maximum drawdown is different in kind — it needs a
+   cumulative equity curve, not a return series — so it accepts either
+   `BankrollPath.bankroll_history` or `equity_curve_from_settled_bets`
+   directly, and explicitly accepts a bankroll of exactly zero (a 100%
+   drawdown), since that is precisely what Commit 2's ruin threshold
+   produces and the case the metric most needs to report rather than
+   reject.
+4. `risk/gate.py`: `Order`, `Position`, and `RiskLimit` — exactly the three
+   types §3.1 names — plus the `RiskGate`/`RiskRule` evaluation it
+   promises, pure and engine-independent, with no `nautilus_trader` import
+   (the existing AST import-boundary guard passes unchanged; wiring a gate
+   into a real engine's event path remains `integrations/nautilus/`'s own
+   later work). `FixtureCorrelationLimit` is this section's own correlation
+   rule: it caps total staked exposure to one fixture, summed across every
+   market already open on it, so a Match Winner stake and an Over/Under
+   stake on the same fixture are one pool of risk against one event rather
+   than two independently-limited, diversified positions —
+   `positions_from_orders` builds that per-fixture view, which is what
+   makes the correlation visible to the rule at all. `RiskGate.evaluate`
+   takes the minimum across every rule *and* the order's own proposed
+   stake, so a rule can only shrink or veto, never enlarge: ADR-0004's "no
+   policy... can size its own way past a risk limit," applied to the gate's
+   own rules too.
+
+**Posterior-based sizing was not built, and is not this milestone's job.**
+ADR-0004 records it as "strictly better in principle, and reachable
+later," explicitly rejected as the *default* in favour of a 25% fraction,
+and conditions revisiting on "live calibration data... over a meaningful
+sample." M8's `expected_goals_samples` already exposes the posterior a
+future policy would consume without refitting, and `StakingPolicy` is
+pluggable precisely so adding one is a new implementation rather than a
+redesign — but building it now would be sizing against a fraction ADR-0004
+says to revisit against evidence that does not exist yet.
+
+`make check` clean after each commit; 100% coverage on `risk/staking.py`,
+`risk/simulation.py`, `risk/metrics.py`, and `risk/gate.py`.
+Test-fixture cleanup at completion: `tests/integration/risk/`'s
+`InMemoryRecordRepository` fake and its `MatchResult`/`OddsQuote`/
+`Prediction` builders had been duplicated byte-identically across the
+simulation and metrics integration suites; consolidated into one local
+`conftest.py`, the same move M11's and M7's completion commits each made.
+One test file was named `test_risk_metrics.py` rather than
+`test_metrics.py`, since test directories carry no `__init__.py` and
+pytest's default import mode therefore requires unique module basenames
+across the whole tree (`tests/unit/models/test_metrics.py` already exists).
 
 ### M13 — Model Registry & Experiment Tracking
 
