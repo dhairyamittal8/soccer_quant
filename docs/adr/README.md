@@ -21,3 +21,4 @@ while implementing a milestone must be captured here *before* the code merges.
 | [0009](0009-feature-store-scope-and-gold-storage.md) | Feature store scoped per definition; Gold partitioned by feature set; lineage by query | Accepted |
 | [0010](0010-prediction-artifact-nautilus-projection-and-signal-time-policy.md) | Canonical predictions, Nautilus projection, and signal-time odds policy | Accepted |
 | [0011](0011-model-registry-and-experiment-tracking.md) | Model registry and experiment tracking: two Protocols, interfaces before backend | Accepted |
+| [0012](0012-streaming-event-architecture.md) | A push event stream alongside the pull provider port, and one in-process bus | Accepted |
