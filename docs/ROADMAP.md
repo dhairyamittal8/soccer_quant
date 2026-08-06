@@ -1,9 +1,11 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v15 — Milestones 1-12 complete (the research-and-sizing platform is
-whole: data, features, models, pricing, staking, and risk). Milestones 13-15
-are the operational layer — model registry, live/paper trading loop, and
-production monitoring — and remain future work.
+Status: v16 — Milestones 1-13 complete. The research-and-sizing platform is
+whole (data, features, models, pricing, staking, and risk), and the first
+operational-layer milestone — the model registry and experiment tracking
+that make a trained model reproducible and citable — is now in place.
+Milestones 14-15 remain future work: the live/paper trading loop and
+production monitoring.
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -717,10 +719,112 @@ One test file was named `test_risk_metrics.py` rather than
 pytest's default import mode therefore requires unique module basenames
 across the whole tree (`tests/unit/models/test_metrics.py` already exists).
 
-### M13 — Model Registry & Experiment Tracking
+### M13 — Model Registry & Experiment Tracking *(complete)*
 
 Lightweight Postgres-backed registry and experiment tracking, per
 ARCHITECTURE.md §8.7 — deferred until there are real models to track.
+Five models later (M6's Poisson and Dixon-Coles, M8's Bayesian, M9's
+LightGBM, M10's ensemble), there are, and §8.8's requirement that "every
+model artifact records its exact data version, config, and random seed"
+is what this milestone finally makes true: before it, a `model_version`
+was a free-text string a caller picked by hand, with nothing recording
+what produced it.
+
+**Delivered as five commits:**
+
+1. `experiment/ports.py` and `registry/ports.py`: the two Protocols and
+   their frozen value objects, interfaces before backend — the same
+   staging M2's `data/storage/ports.py` went through before M7's
+   concrete backends. `ExperimentRun` carries what §8.8 requires
+   (`dataset_version_id`, `feature_set_version`, `config`,
+   `random_seed`, `metrics`, timestamps, status);
+   `ModelRegistryEntry` carries `model_version`, `model_family`,
+   `experiment_run_id`, and an opaque `artifact_uri`. Recorded as
+   **ADR-0011**, whose central decision is that these are *two*
+   Protocols rather than one: `ExperimentTracker` records every
+   training attempt, `ModelRegistry` only the subset promoted, and a
+   registry entry references its producing run rather than
+   duplicating its fields — a registry entry that could disagree with
+   its own run about its seed is exactly the self-inconsistency
+   `ImmutabilityError` exists to prevent elsewhere in this codebase.
+2. `experiment/postgres.py` and `registry/postgres.py`: the concrete
+   backends, following `data/storage/postgres.py`'s established shape
+   exactly — one short-lived connection per method, `CREATE TABLE IF
+   NOT EXISTS` on construction, `ImmutabilityError` on a conflicting
+   re-write and a no-op on an identical one. `config`/`metrics` are
+   `JSONB`. No `FOREIGN KEY` on `experiment_run_id`, documented in the
+   module as deliberate: the two repositories are independently
+   constructible, and a real constraint would couple one class's
+   schema initialization to the other's table existing. Proven against
+   a real Postgres per ADR-0005's standing rule against SQLite (or any
+   other) stand-in, skipped rather than failed where none is reachable.
+3. `models/tracking.py`: `track_training_run`, one generic function
+   wrapping the *existing* fit/evaluation flow rather than a parallel
+   training pipeline. The caller composes its own real `fit()` and
+   `evaluate_match_winner_source()` calls into a zero-argument
+   callable; this function only times it and records the outcome —
+   `COMPLETED` with the returned metrics, or `FAILED` with empty
+   metrics and the original exception re-raised unchanged. A failed
+   attempt is a real event §8.8's audit trail should show, so it is
+   recorded and then let through, never swallowed. No model-specific
+   import (no `lightgbm`, no `pymc`) enters the module: it knows about
+   `ExperimentTracker` and nothing else, which is why it serves all
+   five model families without a branch for any of them.
+4. `registry/promotion.py`: `promote`/`promote_run_id`/
+   `derive_model_version` — the one place a `model_version` comes into
+   existence. Only a `COMPLETED` run may be promoted (`DomainError`
+   otherwise: a `model_version` behind a model that never finished
+   training would let every `Prediction` citing it claim a provenance
+   that does not exist). `derive_model_version` gives the default
+   binding `"{model_family}-{run_id}"` — deterministic and derived
+   from the run itself, no clock and no counter, the same principle
+   `core/identifiers.py` uses deriving canonical IDs from natural
+   keys — and an explicit `model_version` overrides it, matching the
+   free-text names existing sources already use. Re-promoting an
+   identical promotion returns the entry already registered, including
+   its original `registered_at`; without that identity check a caller
+   retrying would collide with itself purely on a second clock
+   reading, which is a different event from the genuine conflict
+   `ModelRegistry.register` exists to catch.
+5. This documentation commit.
+
+**`run_id` and `model_version` are deliberately separate identifiers**,
+joined by `ModelRegistryEntry.experiment_run_id`. `run_id` names one
+training *attempt*, promoted or not — most are not, which is the whole
+reason ADR-0011 keeps the two Protocols apart. `model_version` names one
+*promoted* model and is the string `core.predictions.Prediction` cites.
+Every entry names exactly one run, so "what produced the model behind
+this Prediction" is two lookups
+(`registry.require(model_version).experiment_run_id`, then
+`tracker.require(run_id)`) landing on the exact dataset version, config,
+and seed. The reverse is not constrained unique and is not claimed to
+be: one run may be promoted under a second `model_version` — a rename, a
+re-publication — with both entries truthfully citing it.
+
+**Not implemented here, and each for a stated reason.** No artifact blob
+storage: `artifact_uri` stays the opaque pointer ADR-0011 defined, never
+opened or validated, because choosing where a serialized model lives
+ahead of a concrete consumer is the premature infrastructure §8.7 warns
+against — M14 is that consumer. No "current production model" concept:
+`ModelRegistry.latest()` returns the most recently *registered* entry for
+a family and explicitly is not a promotion/rollback mechanism, carrying
+the same caveat `DatasetVersionRepository.latest()` already does. No
+MLflow, Weights & Biases, or TensorBoard — §8.7's own guidance is that a
+lightweight Postgres-backed implementation is acceptable before reaching
+for heavier infrastructure, and nothing here has yet outgrown it.
+
+`make check` clean after each commit; 100% coverage on
+`experiment/ports.py`, `registry/ports.py`, `models/tracking.py`, and
+`registry/promotion.py`, with the two `postgres.py` backends at 100%
+wherever a real Postgres is reachable. The M13 test suites each define
+their `ExperimentTracker`/`ModelRegistry` fakes locally rather than
+sharing them, unlike M11's and M12's completion-commit consolidations:
+those consolidated duplicates *within* one directory, which a
+`conftest.py` can serve, whereas M13's fakes are spread across
+`tests/unit/experiment/`, `tests/unit/models/`, `tests/unit/registry/`,
+and two integration directories — and the root `conftest.py`'s own rule
+is that shared *classes* deliberately do not live there, "so that a fake
+grown for one test cannot quietly change the meaning of another."
 
 ### M14 — Live Pricing / Paper Trading Loop
 

@@ -1,9 +1,10 @@
 """Experiment tracking integration for training runs. See
 docs/ARCHITECTURE.md §8.7 and ADR-0011.
 
-Interfaces only as of this commit (Milestone 13 commit 1) -- `ExperimentRun`
-and `ExperimentTracker` in `ports.py`. The concrete Postgres-backed
-implementation lands in a following M13 commit, per ADR-0011.
+`ports.py` defines the interface (Milestone 13 commit 1) and `postgres.py`
+the concrete backend (commit 2). `models.tracking.track_training_run`
+(commit 3) is what actually records a run around a real fit/evaluation
+call.
 """
 
 from __future__ import annotations

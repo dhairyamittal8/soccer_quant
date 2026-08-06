@@ -33,6 +33,24 @@ class Prediction(BaseModel):
     fixture_id: CanonicalId
     runner: Runner
     model_version: str = Field(min_length=1)
+    """Which model produced this probability.
+
+    Since M13 this is the identity `registry.ModelRegistry` registers:
+    `registry.require(model_version).experiment_run_id` resolves to the
+    `experiment.ExperimentRun` that produced the model, and from there to
+    the exact dataset version, config, and random seed behind it
+    (docs/ARCHITECTURE.md §8.8). `registry.promotion.derive_model_version`
+    mints the string, and the registry's own immutability check is what
+    stops one `model_version` ever coming to mean different weights than
+    it did when a Prediction cited it.
+
+    Deliberately still a plain `str` and not a foreign-key type: `core`
+    does not depend on `registry` (the dependency runs the other way), and
+    evaluation legitimately compares sources that are not registered
+    models at all -- `models/evaluation.py` passes a bare source name for
+    the bookmaker's own implied probabilities and the Elo baseline.
+    """
+
     prediction_timestamp: UtcDatetime
     predicted_probability: float = Field(gt=0.0, le=1.0)
     fair_odds: DecimalOdds | None = None

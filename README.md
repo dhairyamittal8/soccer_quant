@@ -22,7 +22,7 @@ and production-quality engineering throughout. See:
 
 ## Status
 
-Milestones 1 through 12 are complete: project scaffolding and canonical
+Milestones 1 through 13 are complete: project scaffolding and canonical
 schemas (M1-M2); the first real data provider (football-data.co.uk) with
 DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
 point-in-time feature store, with its initial feature set — recent form,
@@ -64,15 +64,31 @@ layer (M12) — staking policies behind one interface (full Kelly, 50%
 Kelly, 25% Kelly by default, flat staking, and arbitrary custom ones),
 Monte Carlo bankroll simulation and Risk of Ruin, the five portfolio risk
 metrics (Sharpe, Sortino, maximum drawdown, VaR, CVaR), and the
-independent risk gate over our own `Order`/`Position`/`RiskLimit` types.
+independent risk gate over our own `Order`/`Position`/`RiskLimit` types;
+and the model registry and experiment tracking layer (M13) — two
+Postgres-backed interfaces (ADR-0011), one recording every training
+attempt with the exact dataset version, config, and random seed behind
+it, the other recording the subset promoted to a citable `model_version`,
+plus the promotion path between them and the wrapper that records a run
+around the existing fit/evaluation flow rather than duplicating it.
 
-**That completes the research-and-sizing platform**: a prediction can now
-be traced end to end from raw vendor data through point-in-time features,
-a calibrated ensemble, a de-vigged price and expected value, a proposed
-stake, and an independently-imposed risk limit. What remains on the
-roadmap (M13-M15) is the operational layer — a model registry, the
-live/paper trading loop, and production monitoring — not the quantitative
-core.
+**That completes the research-and-sizing platform, and makes its output
+reproducible**: a prediction can now be traced end to end from raw vendor
+data through point-in-time features, a calibrated ensemble, a de-vigged
+price and expected value, a proposed stake, and an independently-imposed
+risk limit — and, since M13, from the `model_version` that prediction
+carries back to the training run that produced it, its data snapshot, its
+hyperparameters, and its seed. What remains on the roadmap (M14-M15) is
+the rest of the operational layer — the live/paper trading loop and
+production monitoring — not the quantitative core.
+
+M13 deliberately stops short of artifact storage and of any "currently
+serving" model concept: `artifact_uri` is an opaque pointer this layer
+never opens, and `ModelRegistry.latest()` returns the most recently
+registered entry for a family, explicitly not a promotion/rollback
+mechanism. Both are M14's to decide against what a paper-trading loop
+actually needs, rather than guessed at now (ARCHITECTURE.md §8.7 on
+premature infrastructure).
 
 The Bayesian model is the first in this platform to expose a full
 posterior rather than a point estimate: `expected_goals` returns the
