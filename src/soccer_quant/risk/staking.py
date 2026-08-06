@@ -13,7 +13,7 @@ decimal-odds Kelly formula
 
 is algebraically `expected_value / (price - 1)` once `expected_value` is
 expanded to `p * price - 1` (§7's own definition, `expected_value.py`'s
-docstring). `_full_kelly_fraction` below computes it exactly that way, so
+docstring). `full_kelly_fraction` below computes it exactly that way, so
 Commit 2's Monte Carlo simulation and Commit 3's portfolio metrics inherit
 the same edge number `pricing.expected_value`/`pricing.clv` already report,
 rather than a second, potentially-diverging edge calculation.
@@ -88,11 +88,18 @@ class StakingPolicy(Protocol):
         """Propose a stake for one bet. Never negative; never exceeds `bankroll`."""
 
 
-def _full_kelly_fraction(evaluation: ExpectedValue) -> float:
+def full_kelly_fraction(evaluation: ExpectedValue) -> float:
     """`f* = expected_value / (price - 1)`, floored at zero.
 
     See the module docstring for the algebraic identity with the classic
     `p - (1-p)/(price-1)` formula, and the proof this never exceeds 1.
+
+    Public because the optimal fraction is worth *reporting* even where it
+    is not the fraction staked: a live recommendation states the full
+    Kelly fraction alongside what the configured policy actually proposed,
+    so the gap between the two -- ADR-0004's deliberate 25% haircut -- is
+    visible rather than implicit. Exposed rather than recomputed by the
+    caller, so a capital-affecting formula keeps one definition.
     """
     net_odds = float(evaluation.price) - 1.0
     fraction = evaluation.expected_value / net_odds
@@ -122,7 +129,7 @@ class FullKelly:
 
     def propose_stake(self, evaluation: ExpectedValue, *, bankroll: Decimal) -> Decimal:
         _require_positive_bankroll(bankroll)
-        return _stake(_full_kelly_fraction(evaluation), bankroll)
+        return _stake(full_kelly_fraction(evaluation), bankroll)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +145,7 @@ class FractionalKelly:
 
     def propose_stake(self, evaluation: ExpectedValue, *, bankroll: Decimal) -> Decimal:
         _require_positive_bankroll(bankroll)
-        return _stake(self.fraction * _full_kelly_fraction(evaluation), bankroll)
+        return _stake(self.fraction * full_kelly_fraction(evaluation), bankroll)
 
 
 @dataclass(frozen=True, slots=True)

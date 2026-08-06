@@ -55,6 +55,7 @@ from soccer_quant.risk.staking import (
     FullKelly,
     StakingPolicy,
     default_policy,
+    full_kelly_fraction,
 )
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "default_policy",
     "equity_curve_from_settled_bets",
     "evaluations_from_settled_bets",
+    "full_kelly_fraction",
     "maximum_drawdown",
     "monte_carlo_bankroll_simulation",
     "portfolio_risk_metrics",
