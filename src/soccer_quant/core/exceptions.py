@@ -168,3 +168,22 @@ class DatasetVersionError(StorageError):
     be current is not reproducible, and the failure is invisible in its
     output — so it is made loud here instead.
     """
+
+
+class ExperimentRunError(StorageError):
+    """A requested experiment run is missing.
+
+    Raised by `ExperimentTracker.require()`, the variant for callers (a
+    registry entry resolving its own provenance) that cannot proceed without
+    the run it points at actually existing.
+    """
+
+
+class ModelRegistryError(StorageError):
+    """A requested model version is not registered.
+
+    Raised by `ModelRegistry.require()`, mirroring `DatasetVersionError`'s
+    role for datasets: a component that needs a pinned, reproducible model
+    (rather than "whatever `latest()` returns today") must fail loudly if
+    that model_version does not exist, not proceed against nothing.
+    """
