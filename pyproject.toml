@@ -37,6 +37,10 @@ dependencies = [
   "pytz>=2024.1",  # duckdb's Python client requires it for TIMESTAMPTZ parameter binding
   "scipy>=1.13,<2",  # Dixon-Coles MLE parameter estimation (M6 commit 2)
   "structlog>=24.4,<25",
+  # In-process TUI for the live trading dashboard (M14 commit 4, ADR-0013):
+  # reactive widgets and diffed rendering over the EventBus, no browser
+  # transport.
+  "textual>=0.89,<1",
 ]
 
 [dependency-groups]
