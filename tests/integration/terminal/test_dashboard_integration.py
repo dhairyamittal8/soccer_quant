@@ -218,7 +218,7 @@ class TestDashboardDrivenByRealReplay:
 
             async with wiring.app.run_test() as pilot:
                 ReplayOddsProvider(_history(), speed=PlaybackSpeed.MAX).publish_to(wiring.bus)
-                await pilot.pause()
+                await pilot.pause(0.1)
 
                 fixtures_table = wiring.app.query_one(FixturesPanel).query_one(DataTable)
                 assert fixtures_table.row_count > 0
@@ -247,7 +247,7 @@ class TestDashboardDrivenByRealReplay:
 
             async with wiring.app.run_test() as pilot:
                 ReplayOddsProvider(_history(), speed=PlaybackSpeed.MAX).publish_to(wiring.bus)
-                await pilot.pause()
+                await pilot.pause(0.1)
 
                 (update,) = wiring.state.recommendations()[-1:]
                 assert update.lineage.model_version == MODEL_VERSION
@@ -263,7 +263,7 @@ class TestDashboardDrivenByRealReplay:
 
             async with wiring.app.run_test() as pilot:
                 ReplayOddsProvider(_history(), speed=PlaybackSpeed.MAX).publish_to(wiring.bus)
-                await pilot.pause()
+                await pilot.pause(0.1)
 
                 health = wiring.state.system_health()
                 assert health.total_events == wiring.bus.sequence

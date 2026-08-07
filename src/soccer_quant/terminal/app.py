@@ -1,42 +1,56 @@
 """The live trading dashboard's `Textual` application (M14 commit 4,
 ADR-0013).
 
-Every widget reads `TerminalState`, never the bus directly, and never on a
-timer. This module owns exactly one bus subscription of its own -- for
-`Topic.ODDS` and `Topic.RECOMMENDATION`, the same two topics `TerminalState`
-subscribes to -- used purely to know *when* to repaint and which panels a
-given event topic touches; `TerminalState`'s own subscription is what
-mutates state, and it is constructed (and therefore subscribed) before this
-app subscribes, so the bus's own "delivered in subscription order"
-guarantee (`streaming/events.py`) means state is always current by the time
-this app's handler reads it for the same event.
+Every widget reads `TerminalState`, never the bus directly. This module
+owns exactly one bus subscription of its own -- for `Topic.ODDS` and
+`Topic.RECOMMENDATION`, the same two topics `TerminalState` subscribes to
+-- used purely to know *which panels have new data to show*;
+`TerminalState`'s own subscription is what mutates state, and it is
+constructed (and therefore subscribed) before this app subscribes, so the
+bus's own "delivered in subscription order" guarantee
+(`streaming/events.py`) means state is always current by the time this
+app's handler marks a topic dirty for the same event.
 
-**Thread bridging, not polling.** A real feed publishes from its own
-thread (`pipelines.live_loop`'s own docstring; ADR-0012). Textual owns an
-asyncio loop on whichever thread started it. `on_mount` records that
+**Thread bridging, not polling for data.** A real feed publishes from its
+own thread (`pipelines.live_loop`'s own docstring; ADR-0012). Textual owns
+an asyncio loop on whichever thread started it. `on_mount` records that
 thread's identity once; the bus handler compares against it on every event
 and marshals through `call_from_thread` only when the publishing thread is
-a different one. No `set_interval` timer drives any panel -- every repaint
-is a direct consequence of an arriving event.
+a different one.
+
+**Repaints are rate-capped; state updates are not.** `_REPAINT_HZ`'s own
+docstring has the measurement: profiling this dashboard against a real
+replay found over half of total CPU time inside Textual's own `DataTable`
+rendering, once events arrived faster than a few hundred per second,
+because a repaint on every single event repaints rows that have not
+changed again since the last one. A `set_interval` timer flushes whatever
+`Topic`s arrived since its last tick -- this asks "what already happened
+that is not shown yet," never "has anything happened," so it is not the
+poll-the-bus-for-new-data pattern `pipelines.live_loop` and `TerminalState`
+both avoid; it is the same distinction between data rate and frame rate
+every real terminal or GUI draws. An idle dashboard repaints nothing.
 
 **Panels only repaint for the topics that touch them.** `Topic.ODDS`
-repaints the fixtures/market-monitor/system-health panels;
-`Topic.RECOMMENDATION` repaints the recommendation/portfolio/risk panels.
-Both repaint the activity log and system health, since both can append to
-either. A panel unrelated to an event's topic is never touched -- the
-"no unnecessary rerenders" requirement, enforced by dispatch rather than by
-hoping Textual's own diffing absorbs the waste.
+repaints the fixtures/market-monitor panels; `Topic.RECOMMENDATION`
+repaints the recommendation/portfolio/risk panels. Both repaint the
+activity log and system health, since both can append to either. A panel
+unrelated to an event's topic is never touched -- the "no unnecessary
+rerenders" requirement, enforced by dispatch rather than by hoping
+Textual's own diffing absorbs the waste.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 from typing import ClassVar
 
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
+from textual.timer import Timer
 from textual.widgets import DataTable, Digits, Footer, Header, RichLog, Static
 
 from soccer_quant.pipelines.live_loop import RecommendationUpdate
@@ -159,11 +173,27 @@ class MarketMonitorPanel(Vertical):
 
 class RecommendationPanel(Vertical):
     """The recommendation feed, newest first: BUY/SKIP, EV, Kelly %,
-    stake, confidence, model version, and experiment lineage."""
+    stake, confidence, model version, and experiment lineage.
+
+    Displays the most recent `_DISPLAY_LIMIT` rather than the full,
+    larger `TerminalState.recommendations()` history it is handed: a
+    `DataTable` has no cheap "insert at the top" operation, so a
+    newest-first feed rebuilds on every event by construction, and that
+    rebuild's cost is proportional to how many rows it touches. At the
+    full 200-row history cap, rebuilding on every recommendation --
+    which a single re-priced book can publish several of at once
+    (`pipelines.live_loop`'s own "one selection moving re-prices the
+    whole book") -- measurably throttled the feed under sustained load
+    (M14 commit 4's own manual QA pass). No human reads 200 rows of a
+    live terminal feed either way; the full history stays available
+    from `TerminalState` itself for any consumer that needs it.
+    """
 
     DEFAULT_CSS = """
     RecommendationPanel { border: round $accent; padding: 0 1; }
     """
+
+    _DISPLAY_LIMIT = 40
 
     def compose(self) -> ComposeResult:
         yield DataTable(id="recommendation-table", zebra_stripes=True, cursor_type="row")
@@ -189,7 +219,7 @@ class RecommendationPanel(Vertical):
     def refresh_from(self, updates: tuple[RecommendationUpdate, ...]) -> None:
         table = self.query_one(DataTable)
         table.clear()
-        for update in updates:
+        for update in updates[: self._DISPLAY_LIMIT]:
             verdict = (
                 Text("BUY", style="bold green")
                 if update.is_actionable
@@ -218,12 +248,14 @@ class PortfolioPanel(Vertical):
 
     DEFAULT_CSS = """
     PortfolioPanel { border: round $accent; padding: 0 1; }
-    PortfolioPanel Digits { color: $success; }
+    PortfolioPanel Digits { color: $success; height: auto; }
+    PortfolioPanel VerticalScroll { height: 1fr; }
     """
 
     def compose(self) -> ComposeResult:
         yield Digits("0.00", id="bankroll-digits")
-        yield Static(id="portfolio-body")
+        with VerticalScroll():
+            yield Static(id="portfolio-body")
 
     def on_mount(self) -> None:
         self.border_title = "PORTFOLIO"
@@ -254,7 +286,8 @@ class RiskPanel(Vertical):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static(id="risk-body")
+        with VerticalScroll():
+            yield Static(id="risk-body")
 
     def on_mount(self) -> None:
         self.border_title = "RISK"
@@ -263,6 +296,16 @@ class RiskPanel(Vertical):
         def fmt(value: float | None, pct: bool = False) -> str:
             if value is None:
                 return "—"
+            if math.isnan(value):
+                return "n/a"
+            if math.isinf(value):
+                # A real, not-fabricated result: `risk.metrics
+                # .sortino_ratio` returns this when the simulated paths
+                # have zero downside deviation -- every path finished at
+                # or above the target return, so the ratio is
+                # mathematically unbounded. Rendered as "∞", not
+                # Python's own "inf" string.
+                return "∞" if value > 0 else "-∞"
             return f"{value * 100:.2f}%" if pct else f"{value:.3f}"
 
         body = (
@@ -363,7 +406,7 @@ class DashboardApp(App[None]):
     #main { height: 1fr; }
     #left { width: 62%; }
     #right { width: 38%; }
-    #right-top { height: 40%; }
+    #right-top { height: 55%; }
     RecommendationPanel { height: 1fr; }
     FixturesPanel { height: 40%; }
     MarketMonitorPanel { height: 1fr; }
@@ -377,12 +420,33 @@ class DashboardApp(App[None]):
 
     TITLE = "SOCCER QUANT -- LIVE PAPER TRADING TERMINAL"
 
+    _REPAINT_HZ = 15
+    """Screen repaints are capped at this rate; state updates are not.
+
+    Profiling this dashboard against a real replay (M14 commit 4's own
+    manual QA pass) found over half of total CPU time inside Textual's own
+    `DataTable` cell-rendering pipeline -- not this module's code -- once
+    events arrived faster than a few hundred per second. Every mutation
+    (`update_cell`, `add_row`, `clear`) invalidates that widget's visible
+    viewport, so calling `refresh_from` once per event repaints the same
+    rows again on the very next event, often before a human eye could
+    register the first paint. `TerminalState` still applies every single
+    event synchronously and loses nothing -- only *how often the screen is
+    told to redraw* is capped, decoupled from *how often the model
+    changes*, the same distinction every real terminal or GUI draws
+    between its data and its frame rate. No panel ever shows stale data
+    for longer than one repaint interval, and idle periods repaint
+    nothing at all (`_flush_repaints` returns immediately when nothing is
+    dirty)."""
+
     def __init__(self, *, bus: EventBus, state: TerminalState) -> None:
         super().__init__()
         self._bus = bus
         self._state = state
         self._app_thread_id: int | None = None
         self._bus_subscription: Subscription | None = None
+        self._repaint_timer: Timer | None = None
+        self._dirty_topics: set[Topic] = set()
 
         self._fixtures = FixturesPanel()
         self._monitor = MarketMonitorPanel()
@@ -412,30 +476,80 @@ class DashboardApp(App[None]):
         self._bus_subscription = self._bus.subscribe(
             self._on_stream_event, topics=[Topic.ODDS, Topic.RECOMMENDATION]
         )
-        self._repaint_all()
+        self._repaint_timer = self.set_interval(1 / self._REPAINT_HZ, self._flush_repaints)
+        self._dirty_topics.update((Topic.ODDS, Topic.RECOMMENDATION))
+        self._flush_repaints()
 
     def on_unmount(self) -> None:
+        # Stopping the bus subscription first means no *new* event can
+        # mark a topic dirty once this returns. The interval timer is
+        # still stopped explicitly rather than left to Textual's own
+        # teardown: found running this dashboard against a real replay
+        # (M14 commit 4's own manual QA pass) that a tick already queued
+        # before `on_unmount` runs can still fire mid-teardown, by which
+        # point a panel's child widgets may already be removed --
+        # `_flush_repaints`'s own `is_running` guard is the second layer
+        # against that same race, since stopping a timer here does not
+        # retroactively cancel a callback already scheduled.
         if self._bus_subscription is not None:
             self._bus_subscription.cancel()
+        if self._repaint_timer is not None:
+            self._repaint_timer.stop()
         self._state.stop()
 
     def _on_stream_event(self, event: StreamEvent) -> None:
         if threading.get_ident() == self._app_thread_id:
-            self._repaint_for(event.topic)
+            self._mark_dirty(event.topic)
         else:
-            self.call_from_thread(self._repaint_for, event.topic)
+            self.call_from_thread(self._mark_dirty, event.topic)
 
-    def _repaint_all(self) -> None:
-        self._repaint_for(Topic.ODDS)
-        self._repaint_for(Topic.RECOMMENDATION)
+    def _mark_dirty(self, topic: Topic) -> None:
+        """A plain Python-level wrapper around `set.add`, not passed to
+        `call_from_thread` directly: `set.add` is a C built-in method with
+        no introspectable signature, and Textual's `invoke` machinery
+        calls `inspect.signature()` on whatever it is handed to work out
+        how to call it. Passing the bound built-in directly raises
+        `ValueError: no signature found for builtin ...` -- caught and
+        silently recorded in `EventBus.failures` rather than crashing
+        (ADR-0012's own subscriber isolation), which is exactly why this
+        went unnoticed until this dashboard's own manual QA pass looked
+        at `bus.failures` after a real cross-thread run rather than
+        trusting a green test suite.
+        """
+        self._dirty_topics.add(topic)
 
-    def _repaint_for(self, topic: Topic) -> None:
-        if topic == Topic.ODDS:
-            self._fixtures.refresh_from(self._state.fixtures())
-            self._monitor.refresh_from(self._state.recent_ticks())
-        elif topic == Topic.RECOMMENDATION:
-            self._recommendations.refresh_from(self._state.recommendations())
-            self._portfolio.refresh_from(self._state.portfolio())
-            self._risk.refresh_from(self._state.risk())
-        self._activity.refresh_from(self._state.activity_log())
-        self._health.refresh_from(self._state.system_health())
+    def _flush_repaints(self) -> None:
+        """Repaint whatever `_on_stream_event` marked dirty since the
+        last tick, once, at `_REPAINT_HZ` -- never on a timer that polls
+        the bus or `TerminalState` for whether anything happened, only on
+        one that asks "what already arrived that I haven't shown yet."
+
+        `on_unmount` stops this timer, but stopping a timer does not
+        retroactively cancel a tick already scheduled: a real crash,
+        found running this dashboard against a real replay (M14 commit
+        4's own manual QA pass), was this callback firing after a
+        panel's child widgets were already torn down. `is_running` is
+        the second, unconditional guard against that same race.
+        """
+        if not self.is_running or not self._dirty_topics:
+            return
+        topics, self._dirty_topics = self._dirty_topics, set()
+
+        # A third, unconditional layer against the same teardown race:
+        # even `is_running` is a best-effort flag, not a guarantee no
+        # widget has been removed from the tree at this exact instant.
+        # A panel that briefly fails to repaint during shutdown is a
+        # cosmetic non-event; an unhandled `NoMatches` crashing the whole
+        # app over it is not an acceptable trade for that guarantee.
+        try:
+            if Topic.ODDS in topics:
+                self._fixtures.refresh_from(self._state.fixtures())
+                self._monitor.refresh_from(self._state.recent_ticks())
+            if Topic.RECOMMENDATION in topics:
+                self._recommendations.refresh_from(self._state.recommendations())
+                self._portfolio.refresh_from(self._state.portfolio())
+                self._risk.refresh_from(self._state.risk())
+            self._activity.refresh_from(self._state.activity_log())
+            self._health.refresh_from(self._state.system_health())
+        except NoMatches:
+            pass

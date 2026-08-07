@@ -47,7 +47,7 @@ from soccer_quant.terminal.app import (
     RiskPanel,
     SystemHealthPanel,
 )
-from soccer_quant.terminal.state import TerminalState
+from soccer_quant.terminal.state import RiskSnapshot, TerminalState
 
 BASE = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 FIXTURE = derive_canonical_id(EntityType.FIXTURE, "app-test-1")
@@ -169,9 +169,38 @@ class TestEventDrivenRepaint:
                     OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.80")),
                     occurred_at=BASE,
                 )
-                await pilot.pause()
+                await pilot.pause(0.1)
                 table = app.query_one(FixturesPanel).query_one(DataTable)
                 assert table.row_count == 1
+
+        _run(scenario())
+
+    def test_repeat_odds_updates_the_existing_row_rather_than_adding_one(self) -> None:
+        """A second arrival for the same runner must go through
+        `DataTable.update_cell`, not `add_row` -- the incremental-update
+        path this panel exists for (ADR-0013: "no unnecessary
+        rerenders")."""
+
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                bus.publish(
+                    Topic.ODDS,
+                    OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.80")),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+                bus.publish(
+                    Topic.ODDS,
+                    OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "2.10")),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+
+                table = app.query_one(FixturesPanel).query_one(DataTable)
+                assert table.row_count == 1
+                row = table.get_row_at(0)
+                assert "2.10" in str(row[4])
 
         _run(scenario())
 
@@ -184,7 +213,7 @@ class TestEventDrivenRepaint:
                     _recommendation(proposed_stake="10", approved_stake="10"),
                     occurred_at=BASE,
                 )
-                await pilot.pause()
+                await pilot.pause(0.1)
                 table = app.query_one(RecommendationPanel).query_one(DataTable)
                 assert table.row_count == 1
                 body = str(
@@ -214,7 +243,7 @@ class TestEventDrivenRepaint:
                     OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.80")),
                     occurred_at=BASE,
                 )
-                await pilot.pause()
+                await pilot.pause(0.1)
 
                 assert calls == []
 
@@ -244,15 +273,65 @@ class TestHonestyRequirements:
 
     def test_risk_panel_labels_simulated_metrics_once_populated(self) -> None:
         async def scenario() -> None:
-            bus, _, app = _wire()
+            bus, state, app = _wire()
             async with app.run_test() as pilot:
                 for _ in range(2):
                     update = _recommendation(proposed_stake="10", approved_stake="10")
                     bus.publish(Topic.RECOMMENDATION, update, occurred_at=BASE)
-                    await pilot.pause()
+                    await pilot.pause(0.1)
+
+                # The Monte Carlo recompute runs on its own thread
+                # (never the publishing one -- M14 commit 4's own manual
+                # QA pass found the synchronous version throttling the
+                # feed under load), so the panel reflects it only once
+                # both the computation has landed and a further event
+                # triggers the next repaint.
+                future = state._risk_future
+                assert future is not None
+                await asyncio.to_thread(future.result, 5)
+                bus.publish(
+                    Topic.RECOMMENDATION,
+                    _recommendation(proposed_stake="10", approved_stake="10"),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
 
                 body = str(app.query_one(RiskPanel).query_one("#risk-body", Static).renderable)
                 assert "Simulated (Monte Carlo" in body
+
+        _run(scenario())
+
+    def test_risk_panel_formats_infinite_and_nan_metrics_without_pythons_own_spelling(
+        self,
+    ) -> None:
+        """Regression test for a real bug found running this dashboard
+        against a real replay (M14 commit 4's own manual QA pass):
+        `risk.metrics.sortino_ratio` legitimately returns `float("inf")`
+        when the simulated paths have zero downside deviation, and the
+        panel rendered Python's own `"inf"` verbatim until this fix."""
+
+        async def scenario() -> None:
+            _, _, app = _wire()
+            async with app.run_test():
+                snapshot = RiskSnapshot(
+                    basis="Simulated (Monte Carlo, 10 paths x 5 opportunities)",
+                    risk_of_ruin=0.0,
+                    sharpe_ratio=float("nan"),
+                    sortino_ratio=float("inf"),
+                    expected_max_drawdown=0.1,
+                    value_at_risk=float("-inf"),
+                    conditional_value_at_risk=-0.05,
+                    approved_count=1,
+                    shrunk_count=0,
+                    vetoed_count=0,
+                    last_gate_reason=None,
+                )
+                app.query_one(RiskPanel).refresh_from(snapshot)
+                body = str(app.query_one(RiskPanel).query_one("#risk-body", Static).renderable)
+
+                assert "inf" not in body.lower()
+                assert "n/a" in body.lower()
+                assert "∞" in body
 
         _run(scenario())
 
@@ -285,7 +364,7 @@ class TestThreadBridge:
                 # Give the app's event loop a chance to process the
                 # `call_from_thread`-scheduled repaint.
                 for _ in range(10):
-                    await pilot.pause()
+                    await pilot.pause(0.1)
                     table = app.query_one(FixturesPanel).query_one(DataTable)
                     if table.row_count:
                         break
@@ -306,10 +385,55 @@ class TestActivityLog:
                     _recommendation(proposed_stake="10", approved_stake="10"),
                     occurred_at=BASE,
                 )
-                await pilot.pause()
+                await pilot.pause(0.1)
                 log = app.query_one(ActivityLogPanel).query_one(RichLog)
                 first_written = app.query_one(ActivityLogPanel)._written
                 assert first_written >= 1
                 assert len(log.lines) >= 1
+
+        _run(scenario())
+
+
+class TestTeardownSafety:
+    """Regression coverage for a real crash found running this dashboard
+    against a real replay (M14 commit 4's own manual QA pass): the
+    `_REPAINT_HZ` timer's own callback firing after a panel's child
+    widgets were already torn down, raising `NoMatches` and taking the
+    whole app down with it. `on_unmount` stopping the timer narrows the
+    window; it cannot close it, since a tick already scheduled before
+    `stop()` runs is not retroactively cancelled -- which is exactly why
+    `_flush_repaints` itself must survive a widget that is gone."""
+
+    def test_flush_repaints_survives_a_panel_missing_its_child_widget(self) -> None:
+        async def scenario() -> None:
+            _bus, _, app = _wire()
+            async with app.run_test():
+                fixtures_panel = app.query_one(FixturesPanel)
+                await fixtures_panel.query_one(DataTable).remove()
+
+                app._dirty_topics.add(Topic.ODDS)
+                # Must not raise -- this is the exact `NoMatches` the
+                # real crash surfaced, reproduced directly rather than
+                # by racing real teardown timing.
+                app._flush_repaints()
+
+        _run(scenario())
+
+    def test_repaint_timer_and_bus_subscription_stop_on_unmount(self) -> None:
+        async def scenario() -> None:
+            _bus, _, app = _wire()
+            async with app.run_test():
+                timer = app._repaint_timer
+                subscription = app._bus_subscription
+                assert timer is not None
+                assert subscription is not None
+
+            # Outside the `async with`: the app has unmounted. `Timer.stop`
+            # cancels its task and clears the reference; a live timer
+            # never has `_task is None` while running.
+            assert timer._task is None
+            # A cancelled subscription is a no-op to unsubscribe again --
+            # confirms `on_unmount` reached it without raising.
+            subscription.cancel()
 
         _run(scenario())

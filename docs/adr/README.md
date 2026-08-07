@@ -23,3 +23,4 @@ while implementing a milestone must be captured here *before* the code merges.
 | [0011](0011-model-registry-and-experiment-tracking.md) | Model registry and experiment tracking: two Protocols, interfaces before backend | Accepted |
 | [0012](0012-streaming-event-architecture.md) | A push event stream alongside the pull provider port, and one in-process bus | Accepted |
 | [0013](0013-in-process-terminal-dashboard.md) | An in-process terminal dashboard, not a browser UI, for M14 | Accepted |
+| [0014](0014-dashboard-repaint-rate-cap.md) | Cap dashboard repaints to a fixed rate, decoupled from event rate | Accepted |

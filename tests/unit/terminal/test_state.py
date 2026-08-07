@@ -139,6 +139,17 @@ def _quote(
     )
 
 
+def _await_risk(state: TerminalState) -> None:
+    """Block until the risk executor's in-flight Monte Carlo recompute
+    (if any) has landed -- `TerminalState` runs it on its own thread
+    precisely so the publishing thread never waits for it (M14 commit 4's
+    own manual QA pass), so a test asserting on its *result* has to wait
+    on purpose instead."""
+    future = state._risk_future
+    if future is not None:
+        future.result(timeout=5)
+
+
 @pytest.fixture
 def bus() -> EventBus:
     return EventBus()
@@ -453,6 +464,7 @@ class TestRiskPanel:
                 ),
                 occurred_at=BASE + timedelta(minutes=minute),
             )
+        _await_risk(state)
         risk = state.risk()
         assert risk.sharpe_ratio is not None
         assert risk.risk_of_ruin is not None
@@ -479,6 +491,41 @@ class TestRiskPanel:
         # Two recommendations, both un-staked: nothing actionable reached
         # the Monte Carlo simulation.
         assert state.risk().sharpe_ratio is None
+
+    def test_monte_carlo_input_stays_bounded_over_a_long_session(self, bus: EventBus) -> None:
+        """Regression test for a throughput collapse found running this
+        dashboard against a real replay (M14 commit 4's own manual QA
+        pass): an unbounded evaluation list made every Monte Carlo
+        recompute more expensive than the last, until a long session's
+        replay fell far enough behind that the harness's own timeout cut
+        it off mid-stream. `mc_risk_window` bounds the input a rolling
+        window regardless of how many actionable recommendations have
+        arrived in total.
+        """
+        window = 50
+        terminal_state = TerminalState(
+            bus=bus,
+            initial_bankroll=Decimal("1000"),
+            staking_policy=FractionalKelly(fraction=0.25),
+            mc_simulations=20,
+            mc_seed=5,
+            mc_risk_window=window,
+        )
+        for minute in range(window * 3):
+            bus.publish(
+                Topic.RECOMMENDATION,
+                _recommendation(
+                    proposed_stake="10",
+                    approved_stake="10",
+                    decided_at=BASE + timedelta(minutes=minute),
+                ),
+                occurred_at=BASE + timedelta(minutes=minute),
+            )
+
+        assert len(terminal_state._evaluations) == window
+        _await_risk(terminal_state)
+        risk = terminal_state.risk()
+        assert risk.sharpe_ratio is not None
 
 
 class TestSystemHealth:
@@ -520,8 +567,15 @@ class TestSystemHealth:
         assert health.provider_status == "streaming"
         assert health.dropped_events == 1
 
-    def test_latency_reflects_published_minus_occurred(self) -> None:
-        published_at = BASE + timedelta(seconds=2)
+    def test_latency_is_processing_time_not_event_age(self) -> None:
+        """A replayed feed's `occurred_at` is a historical timestamp,
+        months or years behind wall-clock `published_at` -- found running
+        this dashboard against a real replay (M14 commit 4's own manual
+        QA pass). Latency must therefore measure processing time, not
+        `published_at - occurred_at`, or every replayed session reports
+        a latency in the months.
+        """
+        published_at = BASE + timedelta(days=180)
         bus = EventBus(now=lambda: published_at)
         terminal_state = TerminalState(
             bus=bus,
@@ -534,8 +588,13 @@ class TestSystemHealth:
             occurred_at=BASE,
         )
         health = terminal_state.system_health()
-        assert health.last_latency_seconds == pytest.approx(2.0)
-        assert health.mean_latency_seconds == pytest.approx(2.0)
+        # A large `occurred_at`/`published_at` gap must not leak into the
+        # reported latency: real dispatch cost is sub-second, nowhere
+        # near the 180-day gap this event carries.
+        assert health.last_latency_seconds is not None
+        assert 0.0 <= health.last_latency_seconds < 1.0
+        assert health.mean_latency_seconds is not None
+        assert 0.0 <= health.mean_latency_seconds < 1.0
 
     def test_idle_before_any_event(self, bus: EventBus, state: TerminalState) -> None:
         health = state.system_health()

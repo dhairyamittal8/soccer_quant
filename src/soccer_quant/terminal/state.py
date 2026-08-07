@@ -39,7 +39,9 @@ from __future__ import annotations
 
 import statistics
 import threading
+import time
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
@@ -176,6 +178,9 @@ class SystemHealthSnapshot:
     events_per_second: float
     """Over the trailing `throughput_window`."""
     last_latency_seconds: float | None
+    """Processing time (dispatch + book/ledger update), not event age --
+    meaningful for a replayed feed, where `occurred_at` is a historical
+    timestamp, and for a live one alike."""
     mean_latency_seconds: float | None
     dropped_events: int
     """`len(EventBus.failures)` -- subscriber exceptions the bus isolated
@@ -204,6 +209,7 @@ class TerminalState:
         throughput_window: timedelta = timedelta(seconds=10),
         mc_simulations: int = _DEFAULT_MC_SIMULATIONS,
         mc_recompute_every: int = 5,
+        mc_risk_window: int = 200,
         mc_seed: int | None = None,
         odds_movement_threshold: Decimal = Decimal("0.02"),
     ) -> None:
@@ -220,6 +226,19 @@ class TerminalState:
             loop: If given, `.bankroll` is read fresh on every event this
                 state applies -- a property read, not a poll, since it
                 only happens when a real event triggers it.
+            mc_risk_window: How many of the most recent actionable
+                opportunities `monte_carlo_bankroll_simulation` draws
+                from. Bounded rather than "all history since inception":
+                simulation cost scales with the number of opportunities
+                simulated, so an unbounded input turns a long session's
+                *n*-th recompute into work proportional to *n* -- a
+                genuine throughput collapse a multi-hour session hits,
+                confirmed against a real replay (M14 commit 4's own
+                manual QA pass). A rolling window keeps every recompute
+                the same cost regardless of session length, and is also
+                the more relevant risk view: the last `mc_risk_window`
+                opportunities describe current conditions better than an
+                ever-growing history does.
             odds_movement_threshold: Fractional price change (e.g. `0.02`
                 = 2%) above which an odds tick is logged to the activity
                 feed as a "odds_movement" entry, so noise from sub-tick
@@ -249,11 +268,18 @@ class TerminalState:
         self._recommendations: deque[RecommendationUpdate] = deque(maxlen=recommendation_feed_limit)
         self._activity: deque[ActivityEntry] = deque(maxlen=activity_log_limit)
 
+        # Unbounded by design: an "open position" only ever closes via
+        # settlement, which nothing produces yet (ADR-0013), so every
+        # approved order really is still open as far as this dashboard
+        # can know. That is a real scalability limit for a very long
+        # session (memory grows with total bet count) rather than a bug
+        # to paper over by silently dropping orders that may still be
+        # live exposure.
         self._orders: list[Order] = []
         self._last_stake: dict[tuple[CanonicalId, Runner], Decimal] = {}
         self._last_model_version: dict[tuple[CanonicalId, Market], str] = {}
 
-        self._evaluations: list[ExpectedValue] = []
+        self._evaluations: deque[ExpectedValue] = deque(maxlen=mc_risk_window)
         self._mc_basis = "Simulated (Monte Carlo) -- awaiting 2+ actionable recommendations"
         self._mc_risk_of_ruin: float | None = None
         self._mc_sharpe: float | None = None
@@ -273,35 +299,61 @@ class TerminalState:
         self._latencies: deque[float] = deque(maxlen=200)
         self._last_latency: float | None = None
 
+        # One dedicated thread for Monte Carlo recomputes, kept off the
+        # publishing thread entirely -- see `_maybe_recompute_risk`.
+        self._risk_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="terminal-risk")
+        self._risk_future: Future[None] | None = None
+
         self._subscription: Subscription = bus.subscribe(
             self._on_event, topics=[Topic.ODDS, Topic.RECOMMENDATION]
         )
 
     def stop(self) -> None:
-        """Unsubscribe from the bus. Idempotent."""
+        """Unsubscribe from the bus and stop the risk executor. Idempotent."""
         self._subscription.cancel()
+        self._risk_executor.shutdown(wait=False, cancel_futures=True)
 
     # -- event handling ----------------------------------------------------
 
     def _on_event(self, event: StreamEvent) -> None:
-        latency = (event.published_at - event.occurred_at).total_seconds()
         with self._lock:
             self._total_events += 1
             self._events_per_topic[event.topic] = self._events_per_topic.get(event.topic, 0) + 1
             self._arrivals.append(event.published_at)
-            self._latencies.append(latency)
-            self._last_latency = latency
 
             if self._loop is not None:
                 self.bankroll = self._loop.bankroll
 
+            # Processing latency: wall-clock time this call spends
+            # applying the event, measured with a monotonic clock around
+            # the actual dispatch -- not `published_at - occurred_at`.
+            # That pair is *event age*, not processing cost, and for a
+            # replayed feed `occurred_at` is the historical quote's own
+            # timestamp: comparing it against wall-clock `published_at`
+            # produces a number in the months, not milliseconds (found
+            # running this dashboard against a real replay -- M14 commit
+            # 4's own manual QA pass). What "pricing latency"/
+            # "recommendation latency" are meant to answer -- is this
+            # dashboard keeping up -- is answered by processing time,
+            # which is meaningful for both a live feed and a replay.
+            started = time.perf_counter()
             payload = event.payload
             if isinstance(payload, OddsUpdate):
-                self._apply_odds(payload, latency_seconds=latency)
-            elif isinstance(payload, RecommendationUpdate):
-                self._apply_recommendation(payload, at=event.occurred_at)
+                latency = self._apply_odds(payload, started=started)
+            else:
+                if isinstance(payload, RecommendationUpdate):
+                    self._apply_recommendation(payload, at=event.occurred_at)
+                latency = time.perf_counter() - started
 
-    def _apply_odds(self, update: OddsUpdate, *, latency_seconds: float) -> None:
+            self._latencies.append(latency)
+            self._last_latency = latency
+
+    def _apply_odds(self, update: OddsUpdate, *, started: float) -> float:
+        """Apply one odds arrival and return the processing latency --
+        measured from `started` to the point this update is fully
+        recorded, so both the returned value and the `MarketTick`/
+        `FixtureBook` fields describe the same cost.
+        """
         quote = update.quote
         key = (quote.fixture_id, quote.runner.market, quote.bookmaker)
         book = self._books.get(key)
@@ -317,21 +369,7 @@ class TerminalState:
             book.previous[quote.runner] = previous_price
         book.latest[quote.runner] = quote.price
         book.last_observed_at = quote.observed_at
-        book.last_latency_seconds = latency_seconds
         book.update_count += 1
-
-        self._ticks.append(
-            MarketTick(
-                fixture_id=quote.fixture_id,
-                market=quote.runner.market,
-                bookmaker=quote.bookmaker,
-                runner=quote.runner,
-                price=quote.price,
-                changed=changed,
-                latency_seconds=latency_seconds,
-                observed_at=quote.observed_at,
-            )
-        )
 
         if changed and previous_price is not None and previous_price != Decimal("0"):
             move = abs(quote.price - previous_price) / previous_price
@@ -344,10 +382,26 @@ class TerminalState:
                         message=(
                             f"{quote.bookmaker} {quote.runner.market.market_type.value} "
                             f"{quote.runner.selection} moved {direction} "
-                            f"{previous_price} -> {quote.price}"
+                            f"{previous_price:.2f} -> {quote.price:.2f}"
                         ),
                     )
                 )
+
+        latency_seconds = time.perf_counter() - started
+        book.last_latency_seconds = latency_seconds
+        self._ticks.append(
+            MarketTick(
+                fixture_id=quote.fixture_id,
+                market=quote.runner.market,
+                bookmaker=quote.bookmaker,
+                runner=quote.runner,
+                price=quote.price,
+                changed=changed,
+                latency_seconds=latency_seconds,
+                observed_at=quote.observed_at,
+            )
+        )
+        return latency_seconds
 
     def _apply_recommendation(self, update: RecommendationUpdate, *, at: UtcDatetime) -> None:
         self._recommendations.appendleft(update)
@@ -360,7 +414,7 @@ class TerminalState:
                 message=(
                     f"{verdict} {update.bookmaker} {update.runner.market.market_type.value} "
                     f"{update.runner.selection} EV={update.expected_value:+.3f} "
-                    f"stake={update.stake}"
+                    f"stake={update.stake:.2f}"
                 ),
             )
         )
@@ -410,7 +464,7 @@ class TerminalState:
                         kind="stake_change",
                         message=(
                             f"stake for {update.runner.selection} "
-                            f"{previous_stake} -> {update.stake}"
+                            f"{previous_stake:.2f} -> {update.stake:.2f}"
                         ),
                     )
                 )
@@ -427,31 +481,70 @@ class TerminalState:
             self._maybe_recompute_risk()
 
     def _maybe_recompute_risk(self) -> None:
+        """Trigger a Monte Carlo recompute on the risk executor's own
+        thread -- never inline, and never more than one in flight.
+
+        Running `monte_carlo_bankroll_simulation` synchronously here, on
+        whatever thread is publishing, throttles the trading loop itself:
+        confirmed running this dashboard against a real replay (M14
+        commit 4's own manual QA pass) at a sustained near-100% CPU
+        with the feed falling further behind on every recompute. That is
+        exactly the failure ADR-0012 already named for a *raising*
+        subscriber -- "a terminal panel ... must not be able to halt a
+        trading loop" -- and a slow one blocks the loop just as
+        completely as a crashing one does. Offloading the computation
+        applies the same isolation to cost, not only exceptions.
+
+        Called with `self._lock` already held (from `_apply_recommendation`),
+        so the evaluations/bankroll snapshot taken here is consistent;
+        the executor call itself only enqueues work and returns
+        immediately.
+        """
         count = len(self._evaluations)
         if count < _MIN_EVALUATIONS_FOR_RISK:
             return
         if count != _MIN_EVALUATIONS_FOR_RISK and count % self._mc_recompute_every != 0:
             return
+        if self._risk_future is not None and not self._risk_future.done():
+            # A recompute is already running. Skipping rather than
+            # queuing means the *next* trigger after it finishes always
+            # simulates the freshest evaluations -- never a backlog of
+            # stale ones queuing up work faster than it can be done.
+            return
 
+        evaluations_snapshot = tuple(self._evaluations)
+        bankroll_snapshot = self.bankroll
+        self._risk_future = self._risk_executor.submit(
+            self._compute_risk, evaluations_snapshot, bankroll_snapshot
+        )
+
+    def _compute_risk(self, evaluations: tuple[ExpectedValue, ...], bankroll: Decimal) -> None:
+        """Runs on the risk executor's thread. `risk()` may read a
+        slightly stale snapshot while this is in flight -- the next
+        triggering event repaints once it lands, the same eventual-
+        consistency `RecommendationUpdate`'s own asynchronous pricing
+        already accepts, applied one layer further out."""
         result = monte_carlo_bankroll_simulation(
-            self._evaluations,
+            evaluations,
             self._policy,
-            initial_bankroll=self.bankroll,
+            initial_bankroll=bankroll,
             n_simulations=self._mc_simulations,
             seed=self._mc_seed,
         )
-        returns = returns_from_bankroll_paths(result.paths, initial_bankroll=self.bankroll)
+        returns = returns_from_bankroll_paths(result.paths, initial_bankroll=bankroll)
         drawdowns = [maximum_drawdown(path.bankroll_history) for path in result.paths]
 
-        self._mc_basis = (
-            f"Simulated (Monte Carlo, {self._mc_simulations} paths x {count} opportunities)"
-        )
-        self._mc_risk_of_ruin = result.risk_of_ruin
-        self._mc_sharpe = sharpe_ratio(returns)
-        self._mc_sortino = sortino_ratio(returns)
-        self._mc_expected_max_drawdown = statistics.mean(drawdowns) if drawdowns else None
-        self._mc_var = value_at_risk(returns)
-        self._mc_cvar = conditional_value_at_risk(returns)
+        with self._lock:
+            self._mc_basis = (
+                f"Simulated (Monte Carlo, {self._mc_simulations} paths x "
+                f"{len(evaluations)} opportunities)"
+            )
+            self._mc_risk_of_ruin = result.risk_of_ruin
+            self._mc_sharpe = sharpe_ratio(returns)
+            self._mc_sortino = sortino_ratio(returns)
+            self._mc_expected_max_drawdown = statistics.mean(drawdowns) if drawdowns else None
+            self._mc_var = value_at_risk(returns)
+            self._mc_cvar = conditional_value_at_risk(returns)
 
     # -- snapshots -----------------------------------------------------
 
