@@ -311,6 +311,16 @@ class TerminalState:
         self._last_stake: dict[tuple[CanonicalId, Runner], Decimal] = {}
         self._last_model_version: dict[tuple[CanonicalId, Market], str] = {}
 
+        # Running total of every approved order's stake -- always exactly
+        # `sum(position.staked for position in positions_from_orders(self._orders))`,
+        # i.e. `portfolio().exposure`, kept incrementally (O(1) per event)
+        # rather than by calling `positions_from_orders` again here, which
+        # would make plotting this trend cost O(n) per event on top of
+        # `portfolio()`'s own O(n) read -- see `_orders`' own note on why
+        # that list is unbounded.
+        self._total_staked = Decimal("0")
+        self._available_bankroll_trend: deque[Decimal] = deque(maxlen=_PRICE_HISTORY_LENGTH)
+
         self._evaluations: deque[ExpectedValue] = deque(maxlen=mc_risk_window)
         self._mc_basis = "Simulated (Monte Carlo) -- awaiting 2+ actionable recommendations"
         self._mc_risk_of_ruin: float | None = None
@@ -511,6 +521,8 @@ class TerminalState:
                     stake=update.stake,
                 )
             )
+            self._total_staked += update.stake
+            self._available_bankroll_trend.append(self.bankroll - self._total_staked)
             self._evaluations.append(update.recommendation.evaluation)
             self._maybe_recompute_risk()
 
@@ -629,6 +641,16 @@ class TerminalState:
                 open_order_count=len(self._orders),
                 realized_pnl=None,
             )
+
+    def available_bankroll_trend(self) -> tuple[Decimal, ...]:
+        """Available bankroll (`bankroll - exposure`) sampled once per
+        approved order, most recent `_PRICE_HISTORY_LENGTH` -- what the
+        Portfolio panel's sparkline reads. Real movement only: exposure
+        genuinely grows with every approved order even though `bankroll`
+        itself is static absent settlement (ADR-0013), so this is not a
+        flat line except in a session with a single position."""
+        with self._lock:
+            return tuple(self._available_bankroll_trend)
 
     def risk(self) -> RiskSnapshot:
         with self._lock:

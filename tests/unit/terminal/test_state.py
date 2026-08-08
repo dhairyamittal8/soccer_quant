@@ -477,6 +477,44 @@ class TestRecommendations:
         assert any(entry.kind == "recommendation" and "SKIP" in entry.message for entry in entries)
 
 
+class TestAvailableBankrollTrend:
+    """`TerminalState.available_bankroll_trend()`: `bankroll - exposure`
+    sampled once per approved order (Commit 5) -- must always agree with
+    `portfolio().available_bankroll`, computed independently."""
+
+    def test_empty_before_any_approved_order(self, state: TerminalState) -> None:
+        assert state.available_bankroll_trend() == ()
+
+    def test_one_sample_per_approved_order_and_it_matches_portfolio(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="10"),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="15", approved_stake="15"),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        trend = state.available_bankroll_trend()
+        assert trend == (Decimal("990"), Decimal("975"))
+        assert trend[-1] == state.portfolio().available_bankroll
+
+    def test_a_vetoed_recommendation_adds_no_sample(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="0", reason="vetoed"),
+            occurred_at=BASE,
+        )
+
+        assert state.available_bankroll_trend() == ()
+
+
 class TestLiveEdges:
     """`TerminalState.live_edges()`: the latest actionable recommendation
     per selection, ranked by expected value descending -- Commit 3's "what

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from rich.text import Text
 from textual.widgets import DataTable, RichLog, Static
 
 from soccer_quant.core.identifiers import EntityType, derive_canonical_id
@@ -38,6 +39,10 @@ from soccer_quant.risk.gate import Order, RiskDecision
 from soccer_quant.risk.staking import FractionalKelly
 from soccer_quant.streaming.events import EventBus, OddsUpdate, Topic
 from soccer_quant.terminal.app import (
+    _GAUGE_BAD,
+    _GAUGE_GOOD,
+    _GAUGE_WARN,
+    _GAUGE_WIDTH,
     _SPARK_BLOCKS,
     _SPARKLINE_WIDTH,
     ActivityLogPanel,
@@ -49,6 +54,8 @@ from soccer_quant.terminal.app import (
     RecommendationPanel,
     RiskPanel,
     SystemHealthPanel,
+    _gauge_bar,
+    _intensity_bar,
     _sparkline,
 )
 from soccer_quant.terminal.state import RiskSnapshot, TerminalState
@@ -141,6 +148,67 @@ def _wire() -> tuple[EventBus, TerminalState, DashboardApp]:
     )
     app = DashboardApp(bus=bus, state=state)
     return bus, state, app
+
+
+class TestGaugeBar:
+    """`_gauge_bar`: the threshold-colored bar `RiskPanel`'s gauges read
+    (Commit 5). Tested directly as a pure function."""
+
+    def test_good_value_is_green(self) -> None:
+        _, style = _gauge_bar(
+            0.01, warn=0.05, bad=0.20, higher_is_worse=True, bar_lo=0.0, bar_hi=0.30
+        )
+        assert style == _GAUGE_GOOD
+
+    def test_warn_band_is_yellow(self) -> None:
+        _, style = _gauge_bar(
+            0.10, warn=0.05, bad=0.20, higher_is_worse=True, bar_lo=0.0, bar_hi=0.30
+        )
+        assert style == _GAUGE_WARN
+
+    def test_bad_value_is_red(self) -> None:
+        _, style = _gauge_bar(
+            0.25, warn=0.05, bad=0.20, higher_is_worse=True, bar_lo=0.0, bar_hi=0.30
+        )
+        assert style == _GAUGE_BAD
+
+    def test_higher_is_better_flips_the_bands(self) -> None:
+        # Sharpe-shaped: >=1.0 good, [0, 1.0) warn, <0 bad.
+        _, high_style = _gauge_bar(
+            1.5, warn=1.0, bad=0.0, higher_is_worse=False, bar_lo=-1.0, bar_hi=2.0
+        )
+        _, low_style = _gauge_bar(
+            -0.5, warn=1.0, bad=0.0, higher_is_worse=False, bar_lo=-1.0, bar_hi=2.0
+        )
+        assert high_style == _GAUGE_GOOD
+        assert low_style == _GAUGE_BAD
+
+    def test_bar_clamps_beyond_its_display_range(self) -> None:
+        bar, _ = _gauge_bar(
+            999.0, warn=0.05, bad=0.20, higher_is_worse=True, bar_lo=0.0, bar_hi=0.30
+        )
+        assert bar == "█" * _GAUGE_WIDTH
+
+        bar, _ = _gauge_bar(
+            -999.0, warn=0.05, bad=0.20, higher_is_worse=True, bar_lo=0.0, bar_hi=0.30
+        )
+        assert bar == "░" * _GAUGE_WIDTH
+
+
+class TestIntensityBar:
+    """`_intensity_bar`: the neutral (uncolored) magnitude bar System
+    Health's throughput line reads (Commit 5)."""
+
+    def test_scales_with_value(self) -> None:
+        empty = _intensity_bar(0.0, hi=50.0)
+        half = _intensity_bar(25.0, hi=50.0)
+        full = _intensity_bar(50.0, hi=50.0)
+        assert empty == "░" * _GAUGE_WIDTH
+        assert full == "█" * _GAUGE_WIDTH
+        assert 0 < half.count("█") < _GAUGE_WIDTH
+
+    def test_clamps_beyond_hi(self) -> None:
+        assert _intensity_bar(999.0, hi=50.0) == "█" * _GAUGE_WIDTH
 
 
 class TestSparkline:
@@ -465,6 +533,106 @@ class TestHonestyRequirements:
                 assert "inf" not in body.lower()
                 assert "n/a" in body.lower()
                 assert "∞" in body
+
+        _run(scenario())
+
+
+class TestRiskGauges:
+    """`RiskPanel`'s threshold-colored gauges (Commit 5): the rendered
+    `Text`'s own style spans, not just its plain content, since color band
+    is the thing under test here."""
+
+    @staticmethod
+    def _snapshot(**overrides: object) -> RiskSnapshot:
+        base: dict[str, object] = {
+            "basis": "Simulated (Monte Carlo, 500 paths x 10 opportunities)",
+            "risk_of_ruin": 0.01,
+            "sharpe_ratio": 1.5,
+            "sortino_ratio": 1.5,
+            "expected_max_drawdown": 0.05,
+            "value_at_risk": 0.05,
+            "conditional_value_at_risk": 0.05,
+            "approved_count": 1,
+            "shrunk_count": 0,
+            "vetoed_count": 0,
+            "last_gate_reason": None,
+        }
+        base.update(overrides)
+        return RiskSnapshot(**base)  # type: ignore[arg-type]
+
+    def test_a_high_risk_of_ruin_renders_the_bad_gauge_style(self) -> None:
+        async def scenario() -> None:
+            _, _, app = _wire()
+            async with app.run_test():
+                app.query_one(RiskPanel).refresh_from(self._snapshot(risk_of_ruin=0.90))
+                body = app.query_one(RiskPanel).query_one("#risk-body", Static).renderable
+                assert isinstance(body, Text)
+                styles = {span.style for span in body.spans}
+                assert _GAUGE_BAD in styles
+
+        _run(scenario())
+
+    def test_a_low_risk_of_ruin_renders_the_good_gauge_style(self) -> None:
+        async def scenario() -> None:
+            _, _, app = _wire()
+            async with app.run_test():
+                app.query_one(RiskPanel).refresh_from(self._snapshot(risk_of_ruin=0.001))
+                body = app.query_one(RiskPanel).query_one("#risk-body", Static).renderable
+                assert isinstance(body, Text)
+                styles = {span.style for span in body.spans}
+                assert _GAUGE_GOOD in styles
+                assert _GAUGE_BAD not in styles
+
+        _run(scenario())
+
+    def test_a_missing_metric_renders_no_gauge_for_that_line(self) -> None:
+        async def scenario() -> None:
+            _, _, app = _wire()
+            async with app.run_test():
+                app.query_one(RiskPanel).refresh_from(self._snapshot(risk_of_ruin=None))
+                body = str(app.query_one(RiskPanel).query_one("#risk-body", Static).renderable)
+                assert f"{'Risk of Ruin:':<15}—" in body
+
+        _run(scenario())
+
+
+class TestAvailableBankrollTrend:
+    """`PortfolioPanel`'s available-bankroll sparkline (Commit 5)."""
+
+    def test_appears_after_two_approved_orders(self) -> None:
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                for _ in range(2):
+                    bus.publish(
+                        Topic.RECOMMENDATION,
+                        _recommendation(proposed_stake="10", approved_stake="10"),
+                        occurred_at=BASE,
+                    )
+                    await pilot.pause(0.1)
+
+                body = str(
+                    app.query_one(PortfolioPanel).query_one("#portfolio-body", Static).renderable
+                )
+                assert any(block in body for block in _SPARK_BLOCKS)
+
+        _run(scenario())
+
+    def test_absent_with_fewer_than_two_points(self) -> None:
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                bus.publish(
+                    Topic.RECOMMENDATION,
+                    _recommendation(proposed_stake="10", approved_stake="10"),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+
+                body = str(
+                    app.query_one(PortfolioPanel).query_one("#portfolio-body", Static).renderable
+                )
+                assert not any(block in body for block in _SPARK_BLOCKS)
 
         _run(scenario())
 
