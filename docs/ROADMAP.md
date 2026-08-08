@@ -1,11 +1,12 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v16 — Milestones 1-13 complete. The research-and-sizing platform is
-whole (data, features, models, pricing, staking, and risk), and the first
-operational-layer milestone — the model registry and experiment tracking
-that make a trained model reproducible and citable — is now in place.
-Milestones 14-15 remain future work: the live/paper trading loop and
-production monitoring.
+Status: v17 — Milestones 1-14 complete. The research-and-sizing platform is
+whole (data, features, models, pricing, staking, and risk), the operational
+layer has a citable model registry, and the live/paper trading loop now has
+an operator-facing terminal watching it end to end, with the exposure the
+risk gate reasons about genuinely self-consistent (ADR-0015). Milestone 15
+remains future work: production monitoring, drift detection, and
+deployment-grade CI/CD.
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -826,12 +827,71 @@ and two integration directories — and the root `conftest.py`'s own rule
 is that shared *classes* deliberately do not live there, "so that a fake
 grown for one test cannot quietly change the meaning of another."
 
-### M14 — Live Pricing / Paper Trading Loop
+### M14 — Live Pricing / Paper Trading Loop *(complete)*
 
 End-to-end pipeline from live odds ingestion through model inference,
 pricing, and sized (paper) bet recommendation, with full lineage back
 to the model registry. Paper and live exchange credentials are separate
 accounts by construction (ADR-0006), not a config flag.
+
+**Delivered as five code commits plus this documentation commit:**
+
+1. Live pricing loop core — predictions in, sized and risk-disposed paper
+   bet recommendations out, each carrying full lineage back to the model
+   registry (`pipelines/live_pricing.py`).
+2. `ReplayOddsProvider` and the live event stream: a `StreamingDataProvider`
+   port alongside the existing pull `DataProvider`, and one in-process,
+   synchronous `EventBus` (`streaming/`, **ADR-0012**) — the transport a
+   real vendor feed and this milestone's own deterministic replay share
+   identically at the port boundary.
+3. `LiveTradingLoop` (`pipelines/live_loop.py`): fully event-driven, odds
+   in, recommendations out, with no polling loop and no timer of its own —
+   an odds event arriving *is* the trigger.
+4. The live trading dashboard: an in-process `Textual` terminal subscribed
+   directly to the same `EventBus` (`terminal/`, **ADR-0013**), reading
+   only the two topics with a real producer (`Topic.ODDS`,
+   `Topic.RECOMMENDATION`) and composing every panel from `risk`/`pricing`
+   modules already built rather than reimplementing any of them. Followed
+   same-day by a manual QA pass against a real replay under sustained load
+   that found and fixed seven real defects — a nonsense system-health
+   latency measurement, unbounded Monte Carlo input, synchronous Monte
+   Carlo throttling the feed, a full-table repaint on every event, a
+   cross-thread `call_from_thread` failure silently swallowed into
+   `EventBus.failures`, and a repaint-timer teardown race — plus two more
+   found by reading rendered output rather than metrics. The repaint-rate
+   fix is **ADR-0014**: screen redraws capped at a fixed 15 Hz, decoupled
+   from event arrival rate, while `TerminalState` still applies every
+   event synchronously with no timer in that path.
+5. **ADR-0015**: `LiveTradingLoop` folds its own approved orders into the
+   exposure `FixtureCorrelationLimit` reasons about automatically, closing
+   a real correctness gap — nothing but the terminal demo's own hand-wired
+   subscriber ever called `update_positions` before this, so cumulative
+   same-fixture exposure was never actually capped for any other caller.
+   `update_positions` remains available as a seed/override; the loop's own
+   approvals now compose additively on top of it rather than requiring an
+   external round trip through every caller.
+6. This documentation commit.
+
+**The dashboard is in scope for this milestone.** `docs/HANDOFF_M14.md`'s
+own Open Question 2 asked whether commit 4 belongs to M14's numbering,
+since this section's original paragraph never mentioned a UI. It does:
+ADR-0013 is exactly the "operator-facing terminal" ADR-0012 anticipated as
+this milestone's live loop needing a consumer an operator can actually
+watch, built at explicit user request against the loop this milestone
+shipped, and every commit above depends only on what M1-M13 already built
+plus this milestone's own commits 1-3 — no scope from M15 or later pulled
+forward.
+
+**Realized P&L and Closing Line Value are still not shown as numbers.**
+Nothing settles a live paper bet yet (`pricing.settlement` needs a final
+outcome this loop never produces) and CLV tracking (M11 commit 3) is not
+wired into the live loop. Both remain honestly labelled unavailable in the
+dashboard rather than fabricated — ADR-0013's own rule, unchanged by this
+milestone's completion.
+
+`make check` clean after each commit; 1514 passed, 3 skipped, 98% overall
+coverage. `terminal/state.py` and `terminal/app.py` at 99%,
+`pipelines/live_loop.py` at 99%.
 
 ### M15 — Monitoring, Drift Detection, CI/CD Hardening
 
