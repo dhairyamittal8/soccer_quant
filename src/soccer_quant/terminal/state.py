@@ -268,6 +268,13 @@ class TerminalState:
         self._recommendations: deque[RecommendationUpdate] = deque(maxlen=recommendation_feed_limit)
         self._activity: deque[ActivityEntry] = deque(maxlen=activity_log_limit)
 
+        # The latest recommendation per selection, regardless of verdict --
+        # what `live_edges()` filters/sorts from. Bounded by the number of
+        # distinct (fixture, runner) selections ever watched, not by event
+        # count, so it never grows with session length the way `_recommendations`
+        # (a capped history) or `_activity` (a capped log) are bounded to do.
+        self._latest_by_selection: dict[tuple[CanonicalId, Runner], RecommendationUpdate] = {}
+
         # Unbounded by design: an "open position" only ever closes via
         # settlement, which nothing produces yet (ADR-0013), so every
         # approved order really is still open as far as this dashboard
@@ -405,6 +412,7 @@ class TerminalState:
 
     def _apply_recommendation(self, update: RecommendationUpdate, *, at: UtcDatetime) -> None:
         self._recommendations.appendleft(update)
+        self._latest_by_selection[(update.fixture_id, update.runner)] = update
 
         verdict = "BUY" if update.is_actionable else "SKIP"
         self._activity.append(
@@ -559,6 +567,25 @@ class TerminalState:
     def recommendations(self) -> tuple[RecommendationUpdate, ...]:
         with self._lock:
             return tuple(self._recommendations)
+
+    def live_edges(self) -> tuple[RecommendationUpdate, ...]:
+        """The best live opportunities right now: the latest recommendation
+        per selection, actionable ones only, ranked by expected value
+        descending -- "what should I look at first" rather than
+        `recommendations()`'s chronological "what happened last."
+
+        A selection whose latest update turned to SKIP (gate veto, edge
+        gone) drops out here even though its history remains in
+        `recommendations()` -- it is no longer a live opportunity, which is
+        exactly what this view is for. Pure re-derivation of
+        `_latest_by_selection`, already kept current by `_apply_recommendation`
+        at no extra cost per event.
+        """
+        with self._lock:
+            actionable = [
+                update for update in self._latest_by_selection.values() if update.is_actionable
+            ]
+        return tuple(sorted(actionable, key=lambda update: update.expected_value, reverse=True))
 
     def activity_log(self, limit: int = 200) -> tuple[ActivityEntry, ...]:
         with self._lock:

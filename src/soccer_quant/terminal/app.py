@@ -32,11 +32,11 @@ every real terminal or GUI draws. An idle dashboard repaints nothing.
 
 **Panels only repaint for the topics that touch them.** `Topic.ODDS`
 repaints the fixtures/market-monitor panels; `Topic.RECOMMENDATION`
-repaints the recommendation/portfolio/risk panels. Both repaint the
-activity log and system health, since both can append to either. A panel
-unrelated to an event's topic is never touched -- the "no unnecessary
-rerenders" requirement, enforced by dispatch rather than by hoping
-Textual's own diffing absorbs the waste.
+repaints the opportunities/recommendation/portfolio/risk panels. Both
+repaint the activity log and system health, since both can append to
+either. A panel unrelated to an event's topic is never touched -- the "no
+unnecessary rerenders" requirement, enforced by dispatch rather than by
+hoping Textual's own diffing absorbs the waste.
 """
 
 from __future__ import annotations
@@ -53,6 +53,9 @@ from textual.css.query import NoMatches
 from textual.timer import Timer
 from textual.widgets import DataTable, Digits, Footer, Header, RichLog, Static
 
+from soccer_quant.core.identifiers import CanonicalId
+from soccer_quant.core.markets import Runner
+from soccer_quant.core.types import DecimalOdds
 from soccer_quant.pipelines.live_loop import RecommendationUpdate
 from soccer_quant.streaming.events import EventBus, StreamEvent, Subscription, Topic
 from soccer_quant.terminal.state import (
@@ -70,6 +73,15 @@ _EV_NEGATIVE = "bold red"
 _MOVE_UP = "green"
 _MOVE_DOWN = "red3"
 _MUTED = "dim"
+_FLASH = "bold yellow"
+"""A cell whose value differs from what the *previous* repaint showed --
+reuses the "just moved" yellow `MarketMonitorPanel`'s own `CHANGED` column
+and the activity log's `odds_movement` entries already use, rather than
+inventing a second color for the same idea. Compared against a panel-local
+`dict[key, last_rendered_value]`, updated after every `refresh_from` call --
+the 15 Hz repaint timer (ADR-0014) is the only clock this needs, since a
+value unchanged since the *previous* repaint renders in its normal style
+again on the very next one. No new timer, no state-layer change."""
 
 _ACTIVITY_STYLE: dict[str, str] = {
     "recommendation": "white",
@@ -88,13 +100,20 @@ class FixturesPanel(Vertical):
     """Live Fixtures: one row per fixture-market-bookmaker-selection, with
     the book's current price and a movement glyph. Updated incrementally,
     one row/cell at a time, since odds are this dashboard's highest-rate
-    topic."""
+    topic. A price that changed since the *previous* repaint flashes
+    (`_FLASH`) for exactly one repaint cycle, so a tick is visible even at
+    15 Hz rather than only inferable from the (persistent) movement glyph.
+    """
 
     DEFAULT_CSS = """
     FixturesPanel { border: round $accent; padding: 0 1; }
     """
 
     _COLUMNS = ("Fixture", "Mkt", "Book", "Sel", "Price", "Move", "Ticks")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_rendered_price: dict[str, DecimalOdds] = {}
 
     def compose(self) -> ComposeResult:
         yield DataTable(id="fixtures-table", zebra_stripes=True, cursor_type="row")
@@ -115,8 +134,11 @@ class FixturesPanel(Vertical):
                 )
                 glyph = book.movement(runner)
                 glyph_style = _MOVE_UP if glyph == "▲" else _MOVE_DOWN if glyph == "▼" else _MUTED
+                just_changed = self._last_rendered_price.get(key) != price
+                price_text = Text(f"{price:.2f}", style=_FLASH if just_changed else "")
+                self._last_rendered_price[key] = price
                 if key in table.rows:
-                    table.update_cell(key, col["Price"], f"{price:.2f}")
+                    table.update_cell(key, col["Price"], price_text)
                     table.update_cell(key, col["Move"], Text(glyph, style=glyph_style))
                     table.update_cell(key, col["Ticks"], str(book.update_count))
                 else:
@@ -125,7 +147,7 @@ class FixturesPanel(Vertical):
                         book.market.market_type.value,
                         book.bookmaker,
                         str(runner.selection),
-                        f"{price:.2f}",
+                        price_text,
                         Text(glyph, style=glyph_style),
                         str(book.update_count),
                         key=key,
@@ -169,6 +191,64 @@ class MarketMonitorPanel(Vertical):
                 ),
                 f"{tick.latency_seconds * 1000:.1f}",
             )
+
+
+class OpportunitiesPanel(Vertical):
+    """The best live opportunities right now, ranked by expected value
+    descending -- `TerminalState.live_edges()`'s own definition: the latest
+    *actionable* recommendation per selection. This is "what to look at
+    first"; `RecommendationPanel` below remains the full chronological
+    audit trail of every verdict, actionable or not.
+
+    Rebuilt in full on every refresh, unlike `FixturesPanel`'s incremental
+    `update_cell`: ranking order can change on any event (a new EV can
+    displace another selection's row), so there is no stable row identity
+    to update in place. This stays cheap for the same reason
+    `MarketMonitorPanel`'s own `clear()`-per-refresh does: row count is
+    bounded by the number of distinct live actionable selections, not by
+    event history.
+    """
+
+    DEFAULT_CSS = """
+    OpportunitiesPanel { border: round $success; padding: 0 1; }
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_rendered_ev: dict[tuple[CanonicalId, Runner], float] = {}
+
+    def compose(self) -> ComposeResult:
+        yield DataTable(
+            id="opportunities-table", zebra_stripes=True, cursor_type="row", show_cursor=False
+        )
+
+    def on_mount(self) -> None:
+        self.border_title = "TOP OPPORTUNITIES"
+        table = self.query_one(DataTable)
+        table.add_columns("#", "Fixture", "Mkt", "Book", "Sel", "EV", "Kelly%", "Stake", "Conf")
+
+    def refresh_from(self, edges: tuple[RecommendationUpdate, ...]) -> None:
+        table = self.query_one(DataTable)
+        table.clear()
+        for rank, update in enumerate(edges, start=1):
+            key = (update.fixture_id, update.runner)
+            just_changed = self._last_rendered_ev.get(key) != update.expected_value
+            normal_style = _EV_POSITIVE if update.expected_value >= 0 else _EV_NEGATIVE
+            ev_style = _FLASH if just_changed else normal_style
+            table.add_row(
+                str(rank),
+                str(update.fixture_id)[-12:],
+                update.runner.market.market_type.value,
+                update.bookmaker,
+                str(update.runner.selection),
+                Text(f"{update.expected_value:+.3f}", style=ev_style),
+                f"{update.kelly_fraction * 100:.1f}",
+                f"{update.stake:.2f}",
+                f"{update.recommendation.prediction.confidence:.2f}",
+            )
+        self._last_rendered_ev = {
+            (update.fixture_id, update.runner): update.expected_value for update in edges
+        }
 
 
 class RecommendationPanel(Vertical):
@@ -408,7 +488,8 @@ class DashboardApp(App[None]):
     #right { width: 38%; }
     #right-top { height: 55%; }
     RecommendationPanel { height: 1fr; }
-    FixturesPanel { height: 40%; }
+    OpportunitiesPanel { height: 28%; }
+    FixturesPanel { height: 32%; }
     MarketMonitorPanel { height: 1fr; }
     ActivityLogPanel { height: 12; }
     """
@@ -448,6 +529,7 @@ class DashboardApp(App[None]):
         self._repaint_timer: Timer | None = None
         self._dirty_topics: set[Topic] = set()
 
+        self._opportunities = OpportunitiesPanel()
         self._fixtures = FixturesPanel()
         self._monitor = MarketMonitorPanel()
         self._recommendations = RecommendationPanel()
@@ -460,6 +542,7 @@ class DashboardApp(App[None]):
         yield Header(show_clock=True)
         with Horizontal(id="main"):
             with Vertical(id="left"):
+                yield self._opportunities
                 yield self._fixtures
                 yield self._recommendations
             with Vertical(id="right"):
@@ -546,6 +629,7 @@ class DashboardApp(App[None]):
                 self._fixtures.refresh_from(self._state.fixtures())
                 self._monitor.refresh_from(self._state.recent_ticks())
             if Topic.RECOMMENDATION in topics:
+                self._opportunities.refresh_from(self._state.live_edges())
                 self._recommendations.refresh_from(self._state.recommendations())
                 self._portfolio.refresh_from(self._state.portfolio())
                 self._risk.refresh_from(self._state.risk())

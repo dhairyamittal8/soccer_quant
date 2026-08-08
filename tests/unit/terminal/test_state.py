@@ -436,6 +436,89 @@ class TestRecommendations:
         assert any(entry.kind == "recommendation" and "SKIP" in entry.message for entry in entries)
 
 
+class TestLiveEdges:
+    """`TerminalState.live_edges()`: the latest actionable recommendation
+    per selection, ranked by expected value descending -- Commit 3's "what
+    to look at first" view, distinct from `recommendations()`'s
+    chronological history."""
+
+    def test_sorted_by_expected_value_descending(self, bus: EventBus, state: TerminalState) -> None:
+        # HOME: EV = 0.60 * 2.00 - 1 = 0.20. DRAW: EV = 0.50 * 3.00 - 1 = 0.50.
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(
+                selection=MatchWinnerSelection.HOME, price="2.00", model_probability=0.60
+            ),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(
+                selection=MatchWinnerSelection.DRAW, price="3.00", model_probability=0.50
+            ),
+            occurred_at=BASE,
+        )
+
+        edges = state.live_edges()
+
+        assert [edge.runner.selection for edge in edges] == [
+            MatchWinnerSelection.DRAW,
+            MatchWinnerSelection.HOME,
+        ]
+        assert edges[0].expected_value > edges[1].expected_value
+
+    def test_a_vetoed_recommendation_is_not_a_live_edge(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="0", reason="vetoed"),
+            occurred_at=BASE,
+        )
+
+        assert state.live_edges() == ()
+
+    def test_only_the_latest_update_per_selection_is_kept(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(price="2.00", model_probability=0.55),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(price="2.00", model_probability=0.70),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        edges = state.live_edges()
+
+        assert len(edges) == 1
+        assert edges[0].expected_value == pytest.approx(0.70 * 2.00 - 1)
+
+    def test_a_selection_that_turns_skip_drops_out(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="10"),
+            occurred_at=BASE,
+        )
+        assert len(state.live_edges()) == 1
+
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="0", approved_stake="0"),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        # Still in the chronological feed (both entries), but no longer a
+        # live opportunity -- exactly the distinction this view exists for.
+        assert len(state.recommendations()) == 2
+        assert state.live_edges() == ()
+
+
 class TestRiskPanel:
     def test_risk_metrics_are_none_below_the_minimum_sample(
         self, bus: EventBus, state: TerminalState

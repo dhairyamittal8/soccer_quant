@@ -42,6 +42,7 @@ from soccer_quant.terminal.app import (
     DashboardApp,
     FixturesPanel,
     MarketMonitorPanel,
+    OpportunitiesPanel,
     PortfolioPanel,
     RecommendationPanel,
     RiskPanel,
@@ -77,28 +78,34 @@ def _quote(selection: MatchWinnerSelection, price: str) -> OddsQuote:
 
 
 def _recommendation(
-    *, proposed_stake: str = "10", approved_stake: str | None = None
+    *,
+    proposed_stake: str = "10",
+    approved_stake: str | None = None,
+    selection: MatchWinnerSelection = MatchWinnerSelection.HOME,
+    price: str = "2.00",
+    model_probability: float = 0.60,
 ) -> RecommendationUpdate:
     approved = Decimal(approved_stake) if approved_stake is not None else Decimal(proposed_stake)
-    price = Decimal("2.00")
+    decimal_price = Decimal(price)
     prediction = Prediction(
         fixture_id=FIXTURE,
-        runner=MatchWinnerRunner(selection=MatchWinnerSelection.HOME),
+        runner=MatchWinnerRunner(selection=selection),
         model_version=MODEL_VERSION,
         prediction_timestamp=BASE,
-        predicted_probability=0.60,
+        predicted_probability=model_probability,
         confidence=0.8,
         feature_set="elo_ratings",
         feature_set_version="v1",
     )
-    order = Order(prediction=prediction, price=price, stake=Decimal(proposed_stake))
+    order = Order(prediction=prediction, price=decimal_price, stake=Decimal(proposed_stake))
     decision = RiskDecision(order=order, approved_stake=approved, reason=None)
+    market_probability = 1.0 / float(decimal_price)
     evaluation = ExpectedValue(
-        model_probability=0.60,
-        market_probability=0.50,
-        price=price,
-        expected_value=0.60 * float(price) - 1.0,
-        edge=0.10,
+        model_probability=model_probability,
+        market_probability=market_probability,
+        price=decimal_price,
+        expected_value=model_probability * float(decimal_price) - 1.0,
+        edge=model_probability - market_probability,
     )
     recommendation = BetRecommendation(
         prediction=prediction,
@@ -116,7 +123,7 @@ def _recommendation(
         decided_at=BASE,
     )
     return RecommendationUpdate(
-        recommendation=recommendation, implied_probability=0.50, kelly_fraction=0.1
+        recommendation=recommendation, implied_probability=market_probability, kelly_fraction=0.1
     )
 
 
@@ -138,6 +145,7 @@ class TestComposition:
         async def scenario() -> None:
             _, _, app = _wire()
             async with app.run_test():
+                assert app.query_one(OpportunitiesPanel) is not None
                 assert app.query_one(FixturesPanel) is not None
                 assert app.query_one(MarketMonitorPanel) is not None
                 assert app.query_one(RecommendationPanel) is not None
@@ -152,6 +160,7 @@ class TestComposition:
         async def scenario() -> None:
             _, _, app = _wire()
             async with app.run_test():
+                assert app.query_one(OpportunitiesPanel).border_title == "TOP OPPORTUNITIES"
                 assert app.query_one(FixturesPanel).border_title == "LIVE FIXTURES"
                 assert app.query_one(RiskPanel).border_title == "RISK"
                 assert app.query_one(ActivityLogPanel).border_title == "ACTIVITY LOG"
@@ -246,6 +255,101 @@ class TestEventDrivenRepaint:
                 await pilot.pause(0.1)
 
                 assert calls == []
+
+        _run(scenario())
+
+
+class TestTopOpportunities:
+    """`OpportunitiesPanel`: ranked by expected value descending, and the
+    "just changed" flash (`_FLASH`) that fades after exactly one repaint
+    (Commit 3)."""
+
+    def test_ranked_by_expected_value_descending(self) -> None:
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                # HOME: EV = 0.60 * 2.00 - 1 = 0.20.
+                bus.publish(
+                    Topic.RECOMMENDATION,
+                    _recommendation(selection=MatchWinnerSelection.HOME, price="2.00"),
+                    occurred_at=BASE,
+                )
+                # DRAW: EV = 0.50 * 3.00 - 1 = 0.50 -- ranks above HOME.
+                bus.publish(
+                    Topic.RECOMMENDATION,
+                    _recommendation(
+                        selection=MatchWinnerSelection.DRAW,
+                        price="3.00",
+                        model_probability=0.50,
+                    ),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+
+                table = app.query_one(OpportunitiesPanel).query_one(DataTable)
+                assert table.row_count == 2
+                assert "draw" in str(table.get_row_at(0)[4]).lower()
+                assert "home" in str(table.get_row_at(1)[4]).lower()
+
+        _run(scenario())
+
+    def test_a_new_ev_flashes_then_settles_on_the_next_repaint(self) -> None:
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                table = app.query_one(OpportunitiesPanel).query_one(DataTable)
+
+                bus.publish(Topic.RECOMMENDATION, _recommendation(), occurred_at=BASE)
+                await pilot.pause(0.1)
+                assert table.get_row_at(0)[5].style == "bold yellow"
+
+                # A second recommendation with the *same* EV: the table
+                # still rebuilds (ranking could change), but this cell's
+                # value did not, so the flash must not still be showing.
+                bus.publish(Topic.RECOMMENDATION, _recommendation(), occurred_at=BASE)
+                await pilot.pause(0.1)
+                assert table.get_row_at(0)[5].style != "bold yellow"
+
+        _run(scenario())
+
+
+class TestFlashOnChange:
+    """`FixturesPanel`'s price-cell flash: on for exactly the repaint right
+    after a change, gone by the next one if the price held (Commit 3)."""
+
+    def test_a_price_change_flashes_then_settles(self) -> None:
+        async def scenario() -> None:
+            bus, _, app = _wire()
+            async with app.run_test() as pilot:
+                table = app.query_one(FixturesPanel).query_one(DataTable)
+
+                bus.publish(
+                    Topic.ODDS,
+                    OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.80")),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+                assert table.get_row_at(0)[4].style == "bold yellow"
+
+                # Same price republished (the common case at high tick
+                # rates, `pipelines.live_loop`'s own reasoning): the cell
+                # must return to its normal style on this next repaint.
+                bus.publish(
+                    Topic.ODDS,
+                    OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.80")),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+                assert table.get_row_at(0)[4].style != "bold yellow"
+
+                # A genuine move flashes again.
+                bus.publish(
+                    Topic.ODDS,
+                    OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, "1.90")),
+                    occurred_at=BASE,
+                )
+                await pilot.pause(0.1)
+                assert table.get_row_at(0)[4].style == "bold yellow"
 
         _run(scenario())
 
