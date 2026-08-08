@@ -34,7 +34,7 @@ from soccer_quant.risk.gate import FixtureCorrelationLimit, Order, RiskDecision,
 from soccer_quant.risk.staking import FractionalKelly
 from soccer_quant.streaming.book import LiveOddsBook
 from soccer_quant.streaming.events import EventBus, OddsUpdate, Topic
-from soccer_quant.terminal.state import TerminalState
+from soccer_quant.terminal.state import _PRICE_HISTORY_LENGTH, FixtureBook, TerminalState
 
 BASE = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 FIXTURE = derive_canonical_id(EntityType.FIXTURE, "state-test-1")
@@ -321,6 +321,47 @@ class TestOddsUpdates:
 
         kinds = [entry.kind for entry in state.activity_log()]
         assert "odds_movement" not in kinds
+
+
+class TestPriceTrend:
+    """`FixtureBook.history`/`.trend()`: the bounded per-runner price
+    trail the Live Fixtures sparkline reads (Commit 4)."""
+
+    def test_trend_accumulates_in_arrival_order(self, bus: EventBus, state: TerminalState) -> None:
+        for price in ("1.80", "1.85", "1.90"):
+            bus.publish(
+                Topic.ODDS,
+                OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, price)),
+                occurred_at=BASE,
+            )
+
+        (book,) = state.fixtures()
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        assert book.trend(runner) == (Decimal("1.80"), Decimal("1.85"), Decimal("1.90"))
+
+    def test_trend_is_bounded_and_drops_the_oldest(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        for i in range(_PRICE_HISTORY_LENGTH + 10):
+            bus.publish(
+                Topic.ODDS,
+                OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, f"{1.50 + i * 0.01:.2f}")),
+                occurred_at=BASE,
+            )
+
+        (book,) = state.fixtures()
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        trend = book.trend(runner)
+        assert len(trend) == _PRICE_HISTORY_LENGTH
+        # The oldest ticks fell off the front -- the trail holds the most
+        # recent `_PRICE_HISTORY_LENGTH`, not the first ones ever seen.
+        assert trend[0] == Decimal("1.60")
+        assert trend[-1] == Decimal(f"{1.50 + (_PRICE_HISTORY_LENGTH + 9) * 0.01:.2f}")
+
+    def test_an_unwatched_runner_has_no_trend(self) -> None:
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        book = FixtureBook(fixture_id=FIXTURE, market=runner.market, bookmaker=BOOKMAKER)
+        assert book.trend(runner) == ()
 
 
 class TestRecommendations:

@@ -38,6 +38,8 @@ from soccer_quant.risk.gate import Order, RiskDecision
 from soccer_quant.risk.staking import FractionalKelly
 from soccer_quant.streaming.events import EventBus, OddsUpdate, Topic
 from soccer_quant.terminal.app import (
+    _SPARK_BLOCKS,
+    _SPARKLINE_WIDTH,
     ActivityLogPanel,
     DashboardApp,
     FixturesPanel,
@@ -47,6 +49,7 @@ from soccer_quant.terminal.app import (
     RecommendationPanel,
     RiskPanel,
     SystemHealthPanel,
+    _sparkline,
 )
 from soccer_quant.terminal.state import RiskSnapshot, TerminalState
 
@@ -138,6 +141,32 @@ def _wire() -> tuple[EventBus, TerminalState, DashboardApp]:
     )
     app = DashboardApp(bus=bus, state=state)
     return bus, state, app
+
+
+class TestSparkline:
+    """`_sparkline`: the pure block-character rendering `FixturesPanel`'s
+    Trend column reads (Commit 4). Tested directly as a pure function,
+    matching this codebase's own precedent
+    (`tests/unit/models/test_elo_baseline.py`'s `_category_probabilities`)."""
+
+    def test_fewer_than_two_points_is_empty(self) -> None:
+        assert _sparkline([]) == ""
+        assert _sparkline([Decimal("1.80")]) == ""
+
+    def test_a_flat_series_is_the_lowest_block_throughout(self) -> None:
+        assert (
+            _sparkline([Decimal("2.00"), Decimal("2.00"), Decimal("2.00")]) == _SPARK_BLOCKS[0] * 3
+        )
+
+    def test_an_ascending_series_ends_on_the_highest_block(self) -> None:
+        result = _sparkline([Decimal("1.00"), Decimal("2.00"), Decimal("3.00")])
+        assert result[0] == _SPARK_BLOCKS[0]
+        assert result[-1] == _SPARK_BLOCKS[-1]
+        assert len(result) == 3
+
+    def test_only_the_most_recent_window_is_rendered(self) -> None:
+        result = _sparkline([Decimal(i) for i in range(_SPARKLINE_WIDTH + 20)])
+        assert len(result) == _SPARKLINE_WIDTH
 
 
 class TestComposition:

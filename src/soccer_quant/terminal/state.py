@@ -80,6 +80,16 @@ def _movement_glyph(previous: DecimalOdds | None, current: DecimalOdds) -> str:
     return "▲" if current > previous else "▼"
 
 
+_PRICE_HISTORY_LENGTH = 60
+"""Prices kept per runner for the Live Fixtures trend sparkline. Bounded
+the same way `_ticks`/`mc_risk_window` already are: a real session's tick
+count is unbounded, and this is a per-selection deque rather than a single
+global one, so an unbounded length would compound across every selection
+ever watched -- the same "an unbounded input turns a long session's cost
+into work proportional to it" concern `TerminalState.__init__`'s own
+`mc_risk_window` docstring names for the Monte Carlo window."""
+
+
 @dataclass(slots=True)
 class FixtureBook:
     """One fixture-market-bookmaker's current and previous prices --
@@ -92,12 +102,27 @@ class FixtureBook:
     bookmaker: str
     latest: dict[Runner, DecimalOdds] = field(default_factory=dict)
     previous: dict[Runner, DecimalOdds] = field(default_factory=dict)
+    history: dict[Runner, deque[DecimalOdds]] = field(default_factory=dict)
+    """Bounded per-runner price trail (`_PRICE_HISTORY_LENGTH` most recent),
+    in arrival order -- what the Live Fixtures panel's sparkline reads.
+    Real ticks only: appended once per `_apply_odds` call, never
+    interpolated or synthesized."""
     last_observed_at: UtcDatetime | None = None
     last_latency_seconds: float | None = None
     update_count: int = 0
 
     def movement(self, runner: Runner) -> str:
         return _movement_glyph(self.previous.get(runner), self.latest[runner])
+
+    def record_price(self, runner: Runner, price: DecimalOdds) -> None:
+        trail = self.history.get(runner)
+        if trail is None:
+            trail = deque(maxlen=_PRICE_HISTORY_LENGTH)
+            self.history[runner] = trail
+        trail.append(price)
+
+    def trend(self, runner: Runner) -> tuple[DecimalOdds, ...]:
+        return tuple(self.history.get(runner, ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,6 +400,7 @@ class TerminalState:
         if changed and previous_price is not None:
             book.previous[quote.runner] = previous_price
         book.latest[quote.runner] = quote.price
+        book.record_price(quote.runner, quote.price)
         book.last_observed_at = quote.observed_at
         book.update_count += 1
 

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Sequence
 from typing import ClassVar
 
 from rich.text import Text
@@ -96,6 +97,41 @@ def _ev_text(value: float) -> Text:
     return Text(f"{value:+.3f}", style=_EV_POSITIVE if value >= 0 else _EV_NEGATIVE)
 
 
+_SPARK_BLOCKS = "▁▂▃▄▅▆▇█"
+_SPARKLINE_WIDTH = 24
+"""Displayed points, independent of `FixtureBook.history`'s own storage
+bound (`_PRICE_HISTORY_LENGTH` = 60): the state layer keeps more than one
+row can legibly show, and this panel takes only the most recent slice --
+the same "store more than you render" split `RecommendationPanel`'s own
+`_DISPLAY_LIMIT` already establishes against its fuller `TerminalState`
+history."""
+
+
+def _sparkline(values: Sequence[DecimalOdds]) -> str:
+    """A compact per-cell price trend as 8-level Unicode blocks -- real
+    ticks only, never interpolated. `Textual`'s own `Sparkline` widget
+    cannot be embedded inside a `DataTable` cell (it is a `Widget`, not a
+    Rich renderable a table cell can hold), so this renders the same idea
+    as plain text, the same technique `FixturesPanel`'s movement glyph and
+    `MarketMonitorPanel`'s `CHANGED` marker already use for compact,
+    table-cell-native signal.
+
+    Fewer than two points has no trend to show (a single block would imply
+    one, not state one), so this returns empty rather than a misleadingly
+    flat glyph.
+    """
+    if len(values) < 2:
+        return ""
+    floats = [float(value) for value in values[-_SPARKLINE_WIDTH:]]
+    low, high = min(floats), max(floats)
+    if high == low:
+        return _SPARK_BLOCKS[0] * len(floats)
+    span = high - low
+    return "".join(
+        _SPARK_BLOCKS[round((value - low) / span * (len(_SPARK_BLOCKS) - 1))] for value in floats
+    )
+
+
 class FixturesPanel(Vertical):
     """Live Fixtures: one row per fixture-market-bookmaker-selection, with
     the book's current price and a movement glyph. Updated incrementally,
@@ -109,7 +145,7 @@ class FixturesPanel(Vertical):
     FixturesPanel { border: round $accent; padding: 0 1; }
     """
 
-    _COLUMNS = ("Fixture", "Mkt", "Book", "Sel", "Price", "Move", "Ticks")
+    _COLUMNS = ("Fixture", "Mkt", "Book", "Sel", "Price", "Trend", "Move", "Ticks")
 
     def __init__(self) -> None:
         super().__init__()
@@ -137,8 +173,10 @@ class FixturesPanel(Vertical):
                 just_changed = self._last_rendered_price.get(key) != price
                 price_text = Text(f"{price:.2f}", style=_FLASH if just_changed else "")
                 self._last_rendered_price[key] = price
+                trend = Text(_sparkline(book.trend(runner)), style=glyph_style)
                 if key in table.rows:
                     table.update_cell(key, col["Price"], price_text)
+                    table.update_cell(key, col["Trend"], trend)
                     table.update_cell(key, col["Move"], Text(glyph, style=glyph_style))
                     table.update_cell(key, col["Ticks"], str(book.update_count))
                 else:
@@ -148,6 +186,7 @@ class FixturesPanel(Vertical):
                         book.bookmaker,
                         str(runner.selection),
                         price_text,
+                        trend,
                         Text(glyph, style=glyph_style),
                         str(book.update_count),
                         key=key,
