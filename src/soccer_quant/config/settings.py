@@ -21,6 +21,7 @@ Two things follow from that ordering, deliberately:
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, Field, SecretStr
@@ -136,6 +137,27 @@ class StakingSettings(BaseModel):
     kelly_fraction: float = Field(default=0.25, gt=0.0, le=1.0)
 
 
+class MonitoringSettings(BaseModel):
+    """Per-dataset freshness thresholds (Milestone 15) -- what "stale"
+    means is configuration, the same non-negotiable property
+    `StakingSettings`' own docstring names for the Kelly fraction, applied
+    here instead to `monitoring.freshness.check_all`'s `max_age_by_dataset`.
+
+    Empty by default: dataset names (`data.storage.ports.DatasetVersion
+    .dataset_name`) are assigned by whatever pipeline publishes a Gold
+    snapshot (`data.feature_store.snapshot.publish_snapshot`'s own
+    caller-supplied `dataset_name`), so there is no fixed catalog this
+    module could sensibly default ahead of a real deployment's actual
+    datasets -- unlike the Kelly fraction, which has one sound default
+    (ADR-0004) independent of what is deployed where. An environment
+    turns freshness monitoring on for a dataset by adding one entry to
+    `configs/<environment>.yaml`'s `monitoring.freshness_max_age`, or via
+    `SOCCER_QUANT_MONITORING__FRESHNESS_MAX_AGE`.
+    """
+
+    freshness_max_age: dict[str, timedelta] = Field(default_factory=dict)
+
+
 class Settings(BaseSettings):
     """Root application configuration, assembled from the layered sources above."""
 
@@ -144,6 +166,7 @@ class Settings(BaseSettings):
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     staking: StakingSettings = Field(default_factory=StakingSettings)
+    monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
 
     model_config = SettingsConfigDict(
         env_prefix="SOCCER_QUANT_",

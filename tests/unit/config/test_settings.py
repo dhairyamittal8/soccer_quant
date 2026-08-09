@@ -10,6 +10,7 @@ nit.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from pydantic import SecretStr, ValidationError
 
 from soccer_quant.config.settings import (
     DatabaseSettings,
+    MonitoringSettings,
     Settings,
     StakingSettings,
     StorageSettings,
@@ -116,3 +118,20 @@ class TestStakingSettings:
         settings = Settings()
 
         assert settings.staking.kelly_fraction == 0.5
+
+
+class TestMonitoringSettings:
+    def test_defaults_to_no_datasets_monitored(self) -> None:
+        assert MonitoringSettings().freshness_max_age == {}
+
+    def test_settings_exposes_monitoring_with_the_empty_default(self) -> None:
+        settings = Settings()
+
+        assert settings.monitoring.freshness_max_age == {}
+
+    def test_env_var_configures_a_dataset_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_MONITORING__FRESHNESS_MAX_AGE", '{"market_odds": 3600}')
+
+        settings = Settings()
+
+        assert settings.monitoring.freshness_max_age == {"market_odds": timedelta(hours=1)}

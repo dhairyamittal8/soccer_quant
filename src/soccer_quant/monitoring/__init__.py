@@ -11,6 +11,7 @@ the checks themselves, each composing existing modules
 
 from __future__ import annotations
 
+from soccer_quant.monitoring.freshness import check_all, check_freshness
 from soccer_quant.monitoring.ports import DriftReport, FreshnessReport, MetricsSink
 from soccer_quant.monitoring.sinks import LoggingMetricsSink
 
@@ -19,4 +20,6 @@ __all__ = [
     "FreshnessReport",
     "LoggingMetricsSink",
     "MetricsSink",
+    "check_all",
+    "check_freshness",
 ]
