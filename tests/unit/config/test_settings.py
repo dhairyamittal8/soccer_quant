@@ -135,3 +135,13 @@ class TestMonitoringSettings:
         settings = Settings()
 
         assert settings.monitoring.freshness_max_age == {"market_odds": timedelta(hours=1)}
+
+    def test_defaults_to_no_drift_thresholds_configured(self) -> None:
+        assert MonitoringSettings().drift_thresholds == {}
+
+    def test_env_var_configures_a_drift_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_MONITORING__DRIFT_THRESHOLDS", '{"brier_score": 0.05}')
+
+        settings = Settings()
+
+        assert settings.monitoring.drift_thresholds == {"brier_score": 0.05}

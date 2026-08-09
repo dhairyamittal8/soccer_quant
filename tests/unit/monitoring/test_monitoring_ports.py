@@ -66,19 +66,31 @@ class TestFreshnessReport:
 class TestDriftReport:
     def test_delta_is_current_minus_baseline(self) -> None:
         report = DriftReport(
-            metric_name="brier_score", baseline_value=0.20, current_value=0.26, threshold=0.05
+            metric_name="brier_score",
+            evaluated_at=BASE,
+            baseline_value=0.20,
+            current_value=0.26,
+            threshold=0.05,
         )
         assert report.delta == pytest.approx(0.06)
 
     def test_delta_beyond_threshold_is_drifting(self) -> None:
         report = DriftReport(
-            metric_name="brier_score", baseline_value=0.20, current_value=0.30, threshold=0.05
+            metric_name="brier_score",
+            evaluated_at=BASE,
+            baseline_value=0.20,
+            current_value=0.30,
+            threshold=0.05,
         )
         assert report.is_drifting is True
 
     def test_delta_within_threshold_is_not_drifting(self) -> None:
         report = DriftReport(
-            metric_name="brier_score", baseline_value=0.20, current_value=0.22, threshold=0.05
+            metric_name="brier_score",
+            evaluated_at=BASE,
+            baseline_value=0.20,
+            current_value=0.22,
+            threshold=0.05,
         )
         assert report.is_drifting is False
 
@@ -87,7 +99,11 @@ class TestDriftReport:
         # baseline in the statistical sense this report names -- the sign
         # says direction, `is_drifting` cares only about magnitude.
         report = DriftReport(
-            metric_name="brier_score", baseline_value=0.20, current_value=0.05, threshold=0.05
+            metric_name="brier_score",
+            evaluated_at=BASE,
+            baseline_value=0.20,
+            current_value=0.05,
+            threshold=0.05,
         )
         assert report.delta < 0
         assert report.is_drifting is True

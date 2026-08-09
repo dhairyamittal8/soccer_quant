@@ -138,24 +138,32 @@ class StakingSettings(BaseModel):
 
 
 class MonitoringSettings(BaseModel):
-    """Per-dataset freshness thresholds (Milestone 15) -- what "stale"
-    means is configuration, the same non-negotiable property
-    `StakingSettings`' own docstring names for the Kelly fraction, applied
-    here instead to `monitoring.freshness.check_all`'s `max_age_by_dataset`.
+    """Per-dataset freshness thresholds and per-metric drift tolerances
+    (Milestone 15) -- what "stale" and "drifting" mean is configuration,
+    the same non-negotiable property `StakingSettings`' own docstring
+    names for the Kelly fraction, applied here to
+    `monitoring.freshness.check_all`'s `max_age_by_dataset` and
+    `monitoring.drift.detect_drift_all`'s `thresholds`.
 
-    Empty by default: dataset names (`data.storage.ports.DatasetVersion
-    .dataset_name`) are assigned by whatever pipeline publishes a Gold
-    snapshot (`data.feature_store.snapshot.publish_snapshot`'s own
-    caller-supplied `dataset_name`), so there is no fixed catalog this
-    module could sensibly default ahead of a real deployment's actual
-    datasets -- unlike the Kelly fraction, which has one sound default
-    (ADR-0004) independent of what is deployed where. An environment
-    turns freshness monitoring on for a dataset by adding one entry to
-    `configs/<environment>.yaml`'s `monitoring.freshness_max_age`, or via
-    `SOCCER_QUANT_MONITORING__FRESHNESS_MAX_AGE`.
+    Both empty by default, for the same reason: dataset names
+    (`data.storage.ports.DatasetVersion.dataset_name`) and metric names
+    (`experiment.ports.ExperimentRun.metrics`' own free-text keys) are
+    both assigned by their producing pipeline/model, so there is no fixed
+    catalog either field could sensibly default ahead of a real
+    deployment's actual datasets and models -- unlike the Kelly fraction,
+    which has one sound default (ADR-0004) independent of what is
+    deployed where. An environment turns a check on by adding one entry
+    to `configs/<environment>.yaml`'s `monitoring.freshness_max_age`/
+    `monitoring.drift_thresholds`, or via
+    `SOCCER_QUANT_MONITORING__FRESHNESS_MAX_AGE`/
+    `SOCCER_QUANT_MONITORING__DRIFT_THRESHOLDS`.
     """
 
     freshness_max_age: dict[str, timedelta] = Field(default_factory=dict)
+    drift_thresholds: dict[str, float] = Field(default_factory=dict)
+    """Maximum tolerated `abs(delta)` per metric name (e.g.
+    `{"brier_score": 0.05}`) before `monitoring.drift.detect_drift_all`
+    reports that metric as drifting."""
 
 
 class Settings(BaseSettings):

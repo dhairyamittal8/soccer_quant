@@ -54,7 +54,10 @@ class FreshnessReport(BaseModel):
 
 
 class DriftReport(BaseModel):
-    """How far one metric has moved from its training-time baseline.
+    """How far one metric has moved from its training-time baseline, as of
+    one evaluation instant -- "drift *over time*" (`docs/ROADMAP.md`'s own
+    M15 wording) is a series of these, which is only meaningful if each one
+    is anchored to when its `current_value` was actually computed.
 
     `delta`/`is_drifting` are computed properties over `baseline_value`/
     `current_value`/`threshold` -- the same "derive, don't duplicate"
@@ -64,6 +67,12 @@ class DriftReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     metric_name: str = Field(min_length=1)
+    evaluated_at: UtcDatetime
+    """When `current_value` was computed -- supplied by the caller (the
+    same evaluation run that produced `current_value`), never read from the
+    wall clock inside `monitoring.drift`. Mirrors `FreshnessReport.checked_at`
+    for the same reason: a report with no anchor cannot be placed in a
+    time series, which is the entire point of "drift over time"."""
     baseline_value: float
     """The value recorded on the promoted run at training time
     (`experiment.ports.ExperimentRun.metrics`) -- never recomputed here."""
