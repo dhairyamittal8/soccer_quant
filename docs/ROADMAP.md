@@ -1,12 +1,14 @@
 # soccer_quant — Implementation Roadmap
 
-Status: v17 — Milestones 1-14 complete. The research-and-sizing platform is
-whole (data, features, models, pricing, staking, and risk), the operational
-layer has a citable model registry, and the live/paper trading loop now has
-an operator-facing terminal watching it end to end, with the exposure the
-risk gate reasons about genuinely self-consistent (ADR-0015). Milestone 15
-remains future work: production monitoring, drift detection, and
-deployment-grade CI/CD.
+Status: v18 — Milestones 1-15 complete, every milestone this document
+currently names. The research-and-sizing platform is whole (data,
+features, models, pricing, staking, and risk), the operational layer has
+a citable model registry, the live/paper trading loop has an
+operator-facing terminal watching it end to end with genuinely
+self-consistent risk-gate exposure (ADR-0015), and the platform now has
+data freshness monitoring, model-performance drift detection, and a real
+CI/CD pipeline that lints/formats/type-checks/tests every change and
+publishes the production Docker image to GHCR on `main`/version tags.
 Companion documents: `docs/ARCHITECTURE.md`, `docs/adr/`
 
 ## Rules governing every milestone
@@ -893,10 +895,116 @@ milestone's completion.
 coverage. `terminal/state.py` and `terminal/app.py` at 99%,
 `pipelines/live_loop.py` at 99%.
 
-### M15 — Monitoring, Drift Detection, CI/CD Hardening
+### M15 — Monitoring, Drift Detection, CI/CD Hardening *(complete)*
 
 Data freshness monitoring, model performance drift over time, and
 production-grade CI/CD (deployment, not just test/lint/build).
+
+**Delivered as five commits:**
+
+1. `monitoring/ports.py`: interfaces before backend, the same staging
+   M2's `data/storage/ports.py` and M13's `experiment/ports.py`/
+   `registry/ports.py` went through. `FreshnessReport` (a dataset's
+   staleness, `is_stale` computed from `age`/`max_age`) and `DriftReport`
+   (a metric's distance from its training-time baseline, `evaluated_at`-
+   anchored so a series of them is genuinely "drift *over time*"), plus
+   `MetricsSink` — `ARCHITECTURE.md` §10's own promised seam ("the
+   interface for emitting metrics is kept generic") finally given a
+   shape, with `LoggingMetricsSink` as the one implementation for now
+   (structured logging, matching ADR-0006's env-var-only `SecretsProvider`
+   precedent for "one real implementation, not a placeholder").
+2. `monitoring/freshness.py`: `check_freshness`/`check_all`, reading
+   `data.storage.ports.DatasetVersionRepository.latest()` deliberately —
+   that method's own docstring already scopes it to live pipelines, not
+   point-in-time reproduction, and this module says so explicitly rather
+   than quietly departing from the point-in-time discipline elsewhere in
+   this codebase. Staleness and "never registered" are reportable
+   findings, never errors; a registered snapshot dated after the check
+   instant (clock skew) is the one thing that raises.
+3. `monitoring/drift.py`: `detect_drift_all`/`drift_against_baseline`,
+   composing a caller-supplied real evaluation
+   (`models.evaluation.evaluate_match_winner_source`) against a promoted
+   run's recorded baseline (`experiment.ports.ExperimentTracker`) — no
+   generic model-loading mechanism added, since `registry
+   .ModelRegistryEntry.artifact_uri` deliberately stays an opaque,
+   never-opened pointer per M13's own decision. Reports *model-performance*
+   drift (Brier score, log loss, RPS) specifically; see "Not provided"
+   below for what this deliberately excludes.
+4. `.github/workflows/ci-cd.yml`: the CI list `ARCHITECTURE.md` §10 has
+   documented since Milestone 1 (ruff, black, mypy, pytest, Docker image
+   build) but that no `.github/` ever existed to run, plus the deployment
+   half this milestone's own wording adds — GHCR image publishing,
+   confirmed with the user as the one target reachable with zero new
+   credentials. Every third-party action pinned to a full commit SHA
+   resolved live via `gh api`, not guessed; least-privilege permissions;
+   a fork pull request cannot publish (the login step is skipped by its
+   own `if`, not merely told not to push). `tests/unit/ci/test_workflow_config.py`
+   pins the properties a silent future edit could regress.
+5. This documentation commit.
+
+**What M15 provides.** Three composable, fully-tested library checks
+(`monitoring.freshness.check_all`, `monitoring.drift.drift_against_baseline`,
+and the `MetricsSink` seam) ready for an operator or a future scheduler to
+call; and a real, working CI/CD pipeline that lints, formats, type-checks,
+tests (against a real Postgres service, so the `integration`-marked
+suites actually run rather than self-skip), builds the production Docker
+image on every trigger, and publishes it to GHCR on `main`/version tags.
+
+**What M15 does not provide, and why each is a real gap rather than an
+oversight:**
+
+- **No scheduler, CLI entrypoint, or dashboard wiring calls these checks
+  automatically.** `monitoring.freshness`/`monitoring.drift` are library
+  functions today, the same "capability proven by its test suite, no CLI
+  required for completion" precedent M3/M4/M6/M7 already set — nothing
+  in `src/` outside `monitoring/` itself imports them yet
+  (`config.settings.MonitoringSettings` is the only other consumer, and
+  it only carries thresholds, not a caller). Wiring one into, say, the
+  terminal dashboard's System Health panel or a cron-style job is real
+  future work.
+- **No historical persistence of a `FreshnessReport`/`DriftReport`.**
+  Every check is computed fresh and returned in-memory; nothing stores a
+  report for later trend analysis. "Drift over time" today means "compare
+  against the training-time baseline at the instant you ask," not "chart
+  every past check."
+- **Model-performance drift only — not data/feature drift.** This
+  module reports calibration-metric movement (Brier score, log loss,
+  RPS); it says nothing about whether a model's *input* distribution has
+  shifted (population stability, covariate drift). Nothing in this
+  codebase computes a feature-distribution statistic, and ROADMAP's own
+  wording ("model performance drift") does not ask this milestone to.
+- **GHCR image publishing is not a running production service.** The CD
+  job publishes a Docker image artifact to a registry — that is the
+  entire scope of "deployment" this milestone implements. Nothing pulls,
+  runs, or exposes that image anywhere: there is no deployment target
+  (no Kubernetes manifest, no systemd unit, no cloud host, no ingress),
+  matching the Dockerfile's own `prod` stage, whose `CMD` is still a
+  smoke test ("Milestone 1 has no pipeline entry points yet ... no real
+  'run the app' command to default to honestly"). Publishing an image is
+  a necessary precondition for a later real deployment, not the
+  deployment itself.
+- **The workflow has not yet executed on GitHub's own runners as of this
+  commit.** Validated as far as is possible without that: `actionlint`
+  (zero findings) against the real GitHub Actions schema, YAML parses
+  cleanly, every pinned action SHA verified live against `gh api`. The
+  first real proof of the workflow itself is the push that lands it on
+  `main`.
+- **Every M14 limitation still stands, unchanged by this milestone** —
+  realized P&L, CLV, and fixture kickoff/score remain unavailable in the
+  dashboard; `TerminalState._orders` is still unbounded; the M14
+  handoff's own Open Question 3 (no real `ModelRegistry`/
+  `ExperimentTracker`/`StreamingDataProvider` has been exercised against
+  the dashboard together) is unchanged by anything in M15.
+
+`make check` clean after each commit; 1594 passed, 4 skipped, 98% overall
+coverage. `monitoring/ports.py`, `monitoring/freshness.py`,
+`monitoring/drift.py`, `monitoring/sinks.py`, and
+`tests/unit/ci/test_workflow_config.py` all 100%.
+
+This is the last milestone `docs/ROADMAP.md` currently names. Future work
+is whatever "what M15 does not provide" above surfaces as worth doing
+next, not a pre-numbered M16 — none of it was scoped or decided during
+this milestone.
 
 ## Explicitly out of scope until their milestone
 
