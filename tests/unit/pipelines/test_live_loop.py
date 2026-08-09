@@ -661,6 +661,70 @@ class TestBankrollAndPositions:
 
         assert harness.published[0].stake == Decimal("20")
 
+    def test_the_loops_own_approved_orders_cap_a_later_tick(
+        self, registry: StubRegistry, tracker: StubTracker
+    ) -> None:
+        # No `update_positions` call anywhere in this test (ADR-0015): the
+        # loop must fold its own first tick's approved stake into the
+        # exposure the second tick's gate call sees, unprompted.
+        harness = Harness(
+            registry,
+            tracker,
+            policy=FlatStaking(fraction=Decimal("0.05")),
+            gate=RiskGate(
+                rules=(
+                    FixtureCorrelationLimit(limit=RiskLimit(max_fixture_exposure_fraction=0.02)),
+                )
+            ),
+        )
+        harness.loop.watch(_predictions(), bookmaker=BOOKMAKER)
+        harness.loop.start()
+
+        # First tick: no exposure yet, so the whole 2% of 1000 = 20
+        # headroom is free -- flat 5% of 1000 = 50 proposed, capped to 20.
+        harness.feed_book()
+        assert harness.published[0].stake == Decimal("20")
+
+        # Second tick, same fixture: the first tick's own 20 already used
+        # the entire headroom, so this one is vetoed outright -- with
+        # nothing external ever having called `update_positions`.
+        harness.feed_book(observed_at=BASE + timedelta(minutes=1), home="1.75")
+        second_home = harness.published[3]
+        assert second_home.stake == Decimal("0")
+        assert second_home.risk_decision.vetoed is True
+        assert second_home.risk_decision.reason == "capped by FixtureCorrelationLimit"
+
+    def test_an_external_seed_and_the_loops_own_orders_compose(
+        self, registry: StubRegistry, tracker: StubTracker
+    ) -> None:
+        # A seed from `update_positions` (e.g. exposure known from a prior
+        # session) is not overwritten by the loop's own self-tracking --
+        # the two add up, never one replacing the other silently.
+        harness = Harness(
+            registry,
+            tracker,
+            policy=FlatStaking(fraction=Decimal("0.05")),
+            gate=RiskGate(
+                rules=(
+                    FixtureCorrelationLimit(limit=RiskLimit(max_fixture_exposure_fraction=0.02)),
+                )
+            ),
+        )
+        harness.loop.update_positions([Position(fixture_id=FIXTURE, staked=Decimal("10"))])
+        harness.loop.watch(_predictions(), bookmaker=BOOKMAKER)
+        harness.loop.start()
+
+        # 2% of 1000 = 20 headroom, 10 already seeded externally -> 10 free.
+        harness.feed_book()
+        assert harness.published[0].stake == Decimal("10")
+
+        # The seed (10) plus this tick's own approval (10) now fully
+        # exhaust the headroom -- the next tick sees 20 total, unprompted.
+        harness.feed_book(observed_at=BASE + timedelta(minutes=1), home="1.75")
+        second_home = harness.published[3]
+        assert second_home.stake == Decimal("0")
+        assert second_home.risk_decision.vetoed is True
+
 
 class TestMultipleWatches:
     def test_two_bookmakers_on_one_fixture_are_independent_books(self, harness: Harness) -> None:

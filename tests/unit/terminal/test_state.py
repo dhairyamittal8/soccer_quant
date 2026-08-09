@@ -34,7 +34,7 @@ from soccer_quant.risk.gate import FixtureCorrelationLimit, Order, RiskDecision,
 from soccer_quant.risk.staking import FractionalKelly
 from soccer_quant.streaming.book import LiveOddsBook
 from soccer_quant.streaming.events import EventBus, OddsUpdate, Topic
-from soccer_quant.terminal.state import TerminalState
+from soccer_quant.terminal.state import _PRICE_HISTORY_LENGTH, FixtureBook, TerminalState
 
 BASE = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 FIXTURE = derive_canonical_id(EntityType.FIXTURE, "state-test-1")
@@ -323,6 +323,47 @@ class TestOddsUpdates:
         assert "odds_movement" not in kinds
 
 
+class TestPriceTrend:
+    """`FixtureBook.history`/`.trend()`: the bounded per-runner price
+    trail the Live Fixtures sparkline reads (Commit 4)."""
+
+    def test_trend_accumulates_in_arrival_order(self, bus: EventBus, state: TerminalState) -> None:
+        for price in ("1.80", "1.85", "1.90"):
+            bus.publish(
+                Topic.ODDS,
+                OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, price)),
+                occurred_at=BASE,
+            )
+
+        (book,) = state.fixtures()
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        assert book.trend(runner) == (Decimal("1.80"), Decimal("1.85"), Decimal("1.90"))
+
+    def test_trend_is_bounded_and_drops_the_oldest(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        for i in range(_PRICE_HISTORY_LENGTH + 10):
+            bus.publish(
+                Topic.ODDS,
+                OddsUpdate(quote=_quote(MatchWinnerSelection.HOME, f"{1.50 + i * 0.01:.2f}")),
+                occurred_at=BASE,
+            )
+
+        (book,) = state.fixtures()
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        trend = book.trend(runner)
+        assert len(trend) == _PRICE_HISTORY_LENGTH
+        # The oldest ticks fell off the front -- the trail holds the most
+        # recent `_PRICE_HISTORY_LENGTH`, not the first ones ever seen.
+        assert trend[0] == Decimal("1.60")
+        assert trend[-1] == Decimal(f"{1.50 + (_PRICE_HISTORY_LENGTH + 9) * 0.01:.2f}")
+
+    def test_an_unwatched_runner_has_no_trend(self) -> None:
+        runner = MatchWinnerRunner(selection=MatchWinnerSelection.HOME)
+        book = FixtureBook(fixture_id=FIXTURE, market=runner.market, bookmaker=BOOKMAKER)
+        assert book.trend(runner) == ()
+
+
 class TestRecommendations:
     def test_feed_is_newest_first_and_bounded(self, bus: EventBus) -> None:
         bus_state = TerminalState(
@@ -434,6 +475,127 @@ class TestRecommendations:
         )
         entries = state.activity_log()
         assert any(entry.kind == "recommendation" and "SKIP" in entry.message for entry in entries)
+
+
+class TestAvailableBankrollTrend:
+    """`TerminalState.available_bankroll_trend()`: `bankroll - exposure`
+    sampled once per approved order (Commit 5) -- must always agree with
+    `portfolio().available_bankroll`, computed independently."""
+
+    def test_empty_before_any_approved_order(self, state: TerminalState) -> None:
+        assert state.available_bankroll_trend() == ()
+
+    def test_one_sample_per_approved_order_and_it_matches_portfolio(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="10"),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="15", approved_stake="15"),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        trend = state.available_bankroll_trend()
+        assert trend == (Decimal("990"), Decimal("975"))
+        assert trend[-1] == state.portfolio().available_bankroll
+
+    def test_a_vetoed_recommendation_adds_no_sample(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="0", reason="vetoed"),
+            occurred_at=BASE,
+        )
+
+        assert state.available_bankroll_trend() == ()
+
+
+class TestLiveEdges:
+    """`TerminalState.live_edges()`: the latest actionable recommendation
+    per selection, ranked by expected value descending -- Commit 3's "what
+    to look at first" view, distinct from `recommendations()`'s
+    chronological history."""
+
+    def test_sorted_by_expected_value_descending(self, bus: EventBus, state: TerminalState) -> None:
+        # HOME: EV = 0.60 * 2.00 - 1 = 0.20. DRAW: EV = 0.50 * 3.00 - 1 = 0.50.
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(
+                selection=MatchWinnerSelection.HOME, price="2.00", model_probability=0.60
+            ),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(
+                selection=MatchWinnerSelection.DRAW, price="3.00", model_probability=0.50
+            ),
+            occurred_at=BASE,
+        )
+
+        edges = state.live_edges()
+
+        assert [edge.runner.selection for edge in edges] == [
+            MatchWinnerSelection.DRAW,
+            MatchWinnerSelection.HOME,
+        ]
+        assert edges[0].expected_value > edges[1].expected_value
+
+    def test_a_vetoed_recommendation_is_not_a_live_edge(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="0", reason="vetoed"),
+            occurred_at=BASE,
+        )
+
+        assert state.live_edges() == ()
+
+    def test_only_the_latest_update_per_selection_is_kept(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(price="2.00", model_probability=0.55),
+            occurred_at=BASE,
+        )
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(price="2.00", model_probability=0.70),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        edges = state.live_edges()
+
+        assert len(edges) == 1
+        assert edges[0].expected_value == pytest.approx(0.70 * 2.00 - 1)
+
+    def test_a_selection_that_turns_skip_drops_out(
+        self, bus: EventBus, state: TerminalState
+    ) -> None:
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="10", approved_stake="10"),
+            occurred_at=BASE,
+        )
+        assert len(state.live_edges()) == 1
+
+        bus.publish(
+            Topic.RECOMMENDATION,
+            _recommendation(proposed_stake="0", approved_stake="0"),
+            occurred_at=BASE + timedelta(minutes=1),
+        )
+
+        # Still in the chronological feed (both entries), but no longer a
+        # live opportunity -- exactly the distinction this view exists for.
+        assert len(state.recommendations()) == 2
+        assert state.live_edges() == ()
 
 
 class TestRiskPanel:

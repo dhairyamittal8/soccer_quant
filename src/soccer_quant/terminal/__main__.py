@@ -37,7 +37,7 @@ from soccer_quant.risk.gate import FixtureCorrelationLimit, RiskGate, RiskLimit
 from soccer_quant.risk.staking import FractionalKelly
 from soccer_quant.streaming.book import LiveOddsBook
 from soccer_quant.streaming.clock import PlaybackSpeed
-from soccer_quant.streaming.events import EventBus, StreamEvent, Topic
+from soccer_quant.streaming.events import EventBus
 from soccer_quant.terminal.app import DashboardApp
 from soccer_quant.terminal.state import TerminalState
 
@@ -198,27 +198,12 @@ def _build(*, speed: PlaybackSpeed = PlaybackSpeed.FIVE) -> tuple[DashboardApp, 
         loop=loop,
     )
 
-    def _sync_positions(event: StreamEvent) -> None:
-        """Feed the dashboard's own read of "what is currently open" back
-        into the risk gate's view of existing exposure.
-
-        `LiveTradingLoop.update_positions` exists precisely for this, and
-        nothing upstream of commit 4 calls it -- confirmed by running
-        this dashboard against a real replay (M14 commit 4's own manual
-        QA pass): without it, `FixtureCorrelationLimit` evaluates every
-        proposed order against an empty position list, so cumulative
-        exposure across many approved recommendations is never actually
-        capped, no matter how tight the configured limit. Subscribed
-        after `state` (bus delivery is in subscription order), so
-        `state.portfolio()` already reflects the order this same
-        recommendation just added before the gate sees it on the next
-        one.
-        """
-        if event.topic == Topic.RECOMMENDATION:
-            loop.update_positions(state.portfolio().positions)
-
-    bus.subscribe(_sync_positions, topics=[Topic.RECOMMENDATION])
-
+    # No position-feedback wiring here: `loop` now folds its own approved
+    # orders into the exposure `FixtureCorrelationLimit` sees automatically
+    # (ADR-0015). This module previously hand-wired a subscriber to read
+    # `state.portfolio()` back into `loop.update_positions` -- removed, and
+    # the correlation limit still correctly caps demo exposure without it,
+    # which is the proof the fix is general rather than demo-only.
     app = DashboardApp(bus=bus, state=state)
 
     provider = ReplayOddsProvider(_history(), speed=speed)

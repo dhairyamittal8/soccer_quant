@@ -159,6 +159,47 @@ See the `Makefile` for the full list of available targets, and
 `.env.example` for the environment variables local development expects
 (copy it to `.env` and fill in real values — `.env` is gitignored).
 
+## Running the published image
+
+`.github/workflows/ci-cd.yml` builds this repository's `Dockerfile`
+`prod` target and publishes it to the GitHub Container Registry on every
+push to `main` and on every `v*.*.*` tag (Milestone 15 commit 4;
+`docs/ARCHITECTURE.md` §10). This repository is private, so the
+published image is private too — pulling or running it requires
+authenticating to GHCR first, the same as any other private package.
+
+**Build it yourself** (no registry involved):
+
+```bash
+docker build --target prod -t soccer_quant:prod .
+docker run --rm soccer_quant:prod   # smoke-tests the image; see Dockerfile's own CMD
+```
+
+**Authenticate to GHCR**, with a
+[personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+that has the `read:packages` scope (or, if you already use the `gh` CLI
+and it was authorized with that scope, `gh auth token` in place of
+`$GHCR_TOKEN` below):
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
+```
+
+**Pull a specific, immutable build** by its commit SHA, or the latest
+build off `main`, or a released version:
+
+```bash
+docker pull ghcr.io/dhairyamittal8/soccer_quant:sha-<full 40-character commit SHA>
+docker pull ghcr.io/dhairyamittal8/soccer_quant:latest        # most recent main
+docker pull ghcr.io/dhairyamittal8/soccer_quant:<X.Y.Z>       # a v X.Y.Z tag push
+```
+
+**Run it**:
+
+```bash
+docker run --rm ghcr.io/dhairyamittal8/soccer_quant:latest
+```
+
 ## Repository layout
 
 See `docs/ARCHITECTURE.md` §4 for the full annotated layout and the

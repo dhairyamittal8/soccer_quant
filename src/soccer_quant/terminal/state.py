@@ -80,6 +80,16 @@ def _movement_glyph(previous: DecimalOdds | None, current: DecimalOdds) -> str:
     return "▲" if current > previous else "▼"
 
 
+_PRICE_HISTORY_LENGTH = 60
+"""Prices kept per runner for the Live Fixtures trend sparkline. Bounded
+the same way `_ticks`/`mc_risk_window` already are: a real session's tick
+count is unbounded, and this is a per-selection deque rather than a single
+global one, so an unbounded length would compound across every selection
+ever watched -- the same "an unbounded input turns a long session's cost
+into work proportional to it" concern `TerminalState.__init__`'s own
+`mc_risk_window` docstring names for the Monte Carlo window."""
+
+
 @dataclass(slots=True)
 class FixtureBook:
     """One fixture-market-bookmaker's current and previous prices --
@@ -92,12 +102,27 @@ class FixtureBook:
     bookmaker: str
     latest: dict[Runner, DecimalOdds] = field(default_factory=dict)
     previous: dict[Runner, DecimalOdds] = field(default_factory=dict)
+    history: dict[Runner, deque[DecimalOdds]] = field(default_factory=dict)
+    """Bounded per-runner price trail (`_PRICE_HISTORY_LENGTH` most recent),
+    in arrival order -- what the Live Fixtures panel's sparkline reads.
+    Real ticks only: appended once per `_apply_odds` call, never
+    interpolated or synthesized."""
     last_observed_at: UtcDatetime | None = None
     last_latency_seconds: float | None = None
     update_count: int = 0
 
     def movement(self, runner: Runner) -> str:
         return _movement_glyph(self.previous.get(runner), self.latest[runner])
+
+    def record_price(self, runner: Runner, price: DecimalOdds) -> None:
+        trail = self.history.get(runner)
+        if trail is None:
+            trail = deque(maxlen=_PRICE_HISTORY_LENGTH)
+            self.history[runner] = trail
+        trail.append(price)
+
+    def trend(self, runner: Runner) -> tuple[DecimalOdds, ...]:
+        return tuple(self.history.get(runner, ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +293,13 @@ class TerminalState:
         self._recommendations: deque[RecommendationUpdate] = deque(maxlen=recommendation_feed_limit)
         self._activity: deque[ActivityEntry] = deque(maxlen=activity_log_limit)
 
+        # The latest recommendation per selection, regardless of verdict --
+        # what `live_edges()` filters/sorts from. Bounded by the number of
+        # distinct (fixture, runner) selections ever watched, not by event
+        # count, so it never grows with session length the way `_recommendations`
+        # (a capped history) or `_activity` (a capped log) are bounded to do.
+        self._latest_by_selection: dict[tuple[CanonicalId, Runner], RecommendationUpdate] = {}
+
         # Unbounded by design: an "open position" only ever closes via
         # settlement, which nothing produces yet (ADR-0013), so every
         # approved order really is still open as far as this dashboard
@@ -278,6 +310,16 @@ class TerminalState:
         self._orders: list[Order] = []
         self._last_stake: dict[tuple[CanonicalId, Runner], Decimal] = {}
         self._last_model_version: dict[tuple[CanonicalId, Market], str] = {}
+
+        # Running total of every approved order's stake -- always exactly
+        # `sum(position.staked for position in positions_from_orders(self._orders))`,
+        # i.e. `portfolio().exposure`, kept incrementally (O(1) per event)
+        # rather than by calling `positions_from_orders` again here, which
+        # would make plotting this trend cost O(n) per event on top of
+        # `portfolio()`'s own O(n) read -- see `_orders`' own note on why
+        # that list is unbounded.
+        self._total_staked = Decimal("0")
+        self._available_bankroll_trend: deque[Decimal] = deque(maxlen=_PRICE_HISTORY_LENGTH)
 
         self._evaluations: deque[ExpectedValue] = deque(maxlen=mc_risk_window)
         self._mc_basis = "Simulated (Monte Carlo) -- awaiting 2+ actionable recommendations"
@@ -368,6 +410,7 @@ class TerminalState:
         if changed and previous_price is not None:
             book.previous[quote.runner] = previous_price
         book.latest[quote.runner] = quote.price
+        book.record_price(quote.runner, quote.price)
         book.last_observed_at = quote.observed_at
         book.update_count += 1
 
@@ -405,6 +448,7 @@ class TerminalState:
 
     def _apply_recommendation(self, update: RecommendationUpdate, *, at: UtcDatetime) -> None:
         self._recommendations.appendleft(update)
+        self._latest_by_selection[(update.fixture_id, update.runner)] = update
 
         verdict = "BUY" if update.is_actionable else "SKIP"
         self._activity.append(
@@ -477,6 +521,8 @@ class TerminalState:
                     stake=update.stake,
                 )
             )
+            self._total_staked += update.stake
+            self._available_bankroll_trend.append(self.bankroll - self._total_staked)
             self._evaluations.append(update.recommendation.evaluation)
             self._maybe_recompute_risk()
 
@@ -560,6 +606,25 @@ class TerminalState:
         with self._lock:
             return tuple(self._recommendations)
 
+    def live_edges(self) -> tuple[RecommendationUpdate, ...]:
+        """The best live opportunities right now: the latest recommendation
+        per selection, actionable ones only, ranked by expected value
+        descending -- "what should I look at first" rather than
+        `recommendations()`'s chronological "what happened last."
+
+        A selection whose latest update turned to SKIP (gate veto, edge
+        gone) drops out here even though its history remains in
+        `recommendations()` -- it is no longer a live opportunity, which is
+        exactly what this view is for. Pure re-derivation of
+        `_latest_by_selection`, already kept current by `_apply_recommendation`
+        at no extra cost per event.
+        """
+        with self._lock:
+            actionable = [
+                update for update in self._latest_by_selection.values() if update.is_actionable
+            ]
+        return tuple(sorted(actionable, key=lambda update: update.expected_value, reverse=True))
+
     def activity_log(self, limit: int = 200) -> tuple[ActivityEntry, ...]:
         with self._lock:
             return tuple(list(self._activity)[-limit:])
@@ -576,6 +641,16 @@ class TerminalState:
                 open_order_count=len(self._orders),
                 realized_pnl=None,
             )
+
+    def available_bankroll_trend(self) -> tuple[Decimal, ...]:
+        """Available bankroll (`bankroll - exposure`) sampled once per
+        approved order, most recent `_PRICE_HISTORY_LENGTH` -- what the
+        Portfolio panel's sparkline reads. Real movement only: exposure
+        genuinely grows with every approved order even though `bankroll`
+        itself is static absent settlement (ADR-0013), so this is not a
+        flat line except in a session with a single position."""
+        with self._lock:
+            return tuple(self._available_bankroll_trend)
 
     def risk(self) -> RiskSnapshot:
         with self._lock:

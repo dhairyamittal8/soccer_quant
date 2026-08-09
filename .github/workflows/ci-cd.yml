@@ -1,0 +1,175 @@
+# CI/CD (Milestone 15 commit 4; docs/ARCHITECTURE.md §10).
+#
+# Two jobs, one gate: `docker` only runs `needs: checks`, so a lint,
+# format, type-check, or test failure stops here -- nothing gets built or
+# published on a broken tree.
+#
+#   checks -- ruff (lint), black (format check), mypy (strict), pytest
+#             (with coverage, including the Postgres-backed `integration`
+#             suites -- see the `postgres` service below), on every push
+#             to main, every pull request, and every `v*.*.*` tag. Exactly
+#             `make check`'s own four steps, run individually so a failure
+#             is attributable in the Actions UI rather than buried inside
+#             one combined log.
+#   docker  -- builds the existing `Dockerfile`'s `prod` target on every
+#             trigger (proving it still builds), and additionally
+#             publishes it to GHCR (ghcr.io/<owner>/soccer_quant) on push
+#             to main and on `v*.*.*` tags only -- never on a pull
+#             request, including one from a fork, which is enforced by
+#             the trigger (the login step is skipped outright for
+#             `pull_request`) rather than by trusting `push: false` alone.
+#
+# Security:
+#   - Default job permissions are `contents: read` (least privilege); only
+#     the `docker` job elevates, and only to `packages: write`, only for
+#     the one step that needs it.
+#   - Every third-party action is pinned to a full commit SHA (not a
+#     mutable tag) resolved from that action's own published release tag,
+#     with the human-readable version kept in a trailing comment.
+#   - No secret is created or referenced beyond the automatic
+#     `GITHUB_TOKEN`, scoped by the `permissions` block above -- no
+#     repository secret is added by this workflow.
+#
+# Tags published to GHCR (docker/metadata-action, `steps.meta` below):
+#   - `sha-<full 40-char commit SHA>` -- always. Immutable: a SHA can
+#     never point to different content, unlike `latest` or a branch name.
+#   - `latest` -- only on a push to the default branch (`main`).
+#   - `<version>` (e.g. `1.2.3`) -- only on a `v*.*.*` tag push, stripped
+#     of its leading `v` per the semver-in-Docker-tag convention
+#     `docker/metadata-action`'s own `type=semver` implements.
+#
+# See `docs/README.md`'s own "Running the published image" section for
+# how to pull and run what this workflow publishes.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+# Default: read-only. `docker` (below) is the only job that elevates, and
+# only to what it needs.
+permissions:
+  contents: read
+
+# A newer push on the same branch/PR supersedes an in-flight run rather
+# than queuing behind it -- there is no reason to finish checking a commit
+# that is no longer the tip of the branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Matches Dockerfile's own pinned `ghcr.io/astral-sh/uv:0.12.1` -- one
+  # uv version across the dev container, CI, and the prod image build.
+  UV_VERSION: "0.12.1"
+
+jobs:
+  checks:
+    name: Lint, format, typecheck, test
+    runs-on: ubuntu-latest
+
+    # Backs the `integration`-marked suites that need a real Postgres
+    # (ADR-0005's own standing rule against a fake substituting for it --
+    # M3/M4/M13/M15's own test suites all follow this), including this
+    # milestone's own tests/integration/monitoring/test_freshness_integration.py.
+    # Credentials match docker-compose.yml's `postgres` service exactly,
+    # which is also what every test file's own hardcoded `_DSN` expects.
+    # `localhost` resolves to this service because the job runs directly
+    # on the runner (no `container:` key), the same topology every other
+    # GitHub-hosted-runner Postgres service uses.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: soccer_quant
+          POSTGRES_PASSWORD: soccer_quant_dev_only
+          POSTGRES_DB: soccer_quant_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U soccer_quant"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      # --frozen: fail rather than silently re-resolve if uv.lock is out
+      # of sync with pyproject.toml -- the same rule the Dockerfile's own
+      # `dev`/`prod` stages already enforce, applied here too.
+      - name: Install dependencies
+        run: uv sync --frozen --dev
+
+      - name: Lint (ruff + Nautilus import-boundary guard)
+        run: make lint
+
+      - name: Format check (black)
+        run: make format-check
+
+      - name: Type check (mypy --strict)
+        run: make typecheck
+
+      - name: Test (pytest + coverage)
+        run: make test
+
+  docker:
+    name: Build (and publish) the production image
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Derive image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+
+      # Skipped outright on `pull_request` (including from a fork): the
+      # `docker` job never even attempts to authenticate for a PR, so a
+      # fork's PR cannot publish regardless of what a later step tries --
+      # enforced by the trigger, not only by `push: false` below.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Builds the `prod` target on every trigger (proving it still
+      # builds, including on a PR); pushes to GHCR only on main/tags.
+      - name: Build and push
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          target: prod
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

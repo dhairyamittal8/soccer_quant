@@ -245,7 +245,14 @@ class LiveTradingLoop:
             policy: Sizes each selection (M12).
             gate: Disposes of each proposed order (M12).
             bankroll: Current bankroll, for staking and the gate.
-            positions: Currently open exposure the gate reasons about.
+            positions: A *seed* exposure the gate reasons about -- open
+                positions this loop did not itself observe (a prior
+                session's still-open bets, a future real-settlement
+                reconciliation). Every order this loop itself gets
+                approved is folded in automatically on top of this seed
+                as it publishes (ADR-0015); `update_positions` remains
+                available to replace the whole view, e.g. once a real
+                settlement feed needs to reconcile it.
         """
         self._bus = bus
         self._book = book
@@ -364,9 +371,45 @@ class LiveTradingLoop:
             self._bankroll = bankroll
 
     def update_positions(self, positions: Sequence[Position]) -> None:
-        """Replace the open exposure the risk gate reasons about."""
+        """Replace the open exposure the risk gate reasons about with an
+        externally-supplied view -- seed exposure this loop did not itself
+        observe (a prior session's still-open bets, a future real-
+        settlement reconciliation), never the only way exposure gets here
+        (ADR-0015): every order this loop itself gets approved is folded in
+        automatically, in `_price_and_publish`. A call here replaces the
+        current view wholesale; the loop's own approvals continue to
+        compose additively on top of whatever is set from this point on.
+        """
         with self._lock:
             self._positions = tuple(positions)
+
+    def _record_approved_exposure(self, decisions: Sequence[RiskDecision]) -> None:
+        """Fold each decision's approved stake into `self._positions`,
+        aggregated by fixture -- the same sum `risk.gate.positions_from_orders`
+        computes from a stored `Order` list, applied incrementally since
+        the loop only ever needs the running total, not the detail
+        (ADR-0015).
+
+        Called once per book tick, strictly *after* every selection in that
+        book has already been gated against the pre-tick snapshot
+        (`_on_event`'s `bankroll, positions = self._bankroll, self._positions`
+        read), so a fixture's own new order never counts against itself.
+        A `0`-stake (vetoed) decision contributes nothing, matching
+        `positions_from_orders`' own treatment of an order with no stake.
+        """
+        if not decisions:  # pragma: no cover - the one call site already returns on empty
+            return
+        with self._lock:
+            totals = {position.fixture_id: position.staked for position in self._positions}
+            for decision in decisions:
+                if decision.approved_stake <= Decimal("0"):
+                    continue
+                fixture_id = decision.order.prediction.fixture_id
+                totals[fixture_id] = totals.get(fixture_id, Decimal("0")) + decision.approved_stake
+            self._positions = tuple(
+                Position(fixture_id=fixture_id, staked=staked)
+                for fixture_id, staked in totals.items()
+            )
 
     def start(self) -> Subscription:
         """Subscribe to odds events. Idempotent -- returns the existing
@@ -467,6 +510,14 @@ class LiveTradingLoop:
 
         if not recommendations:
             return
+
+        # Fold this book's own approved stakes into the exposure the *next*
+        # tick's gate call sees (ADR-0015) -- after every selection above
+        # was gated against the pre-tick snapshot, never before, so this
+        # book's own orders cannot count against themselves.
+        self._record_approved_exposure(
+            [recommendation.decision for recommendation in recommendations]
+        )
 
         # One call for the whole book, not one per selection:
         # `raw_implied_probabilities` takes a complete book by contract

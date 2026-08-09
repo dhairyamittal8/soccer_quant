@@ -32,17 +32,19 @@ every real terminal or GUI draws. An idle dashboard repaints nothing.
 
 **Panels only repaint for the topics that touch them.** `Topic.ODDS`
 repaints the fixtures/market-monitor panels; `Topic.RECOMMENDATION`
-repaints the recommendation/portfolio/risk panels. Both repaint the
-activity log and system health, since both can append to either. A panel
-unrelated to an event's topic is never touched -- the "no unnecessary
-rerenders" requirement, enforced by dispatch rather than by hoping
-Textual's own diffing absorbs the waste.
+repaints the opportunities/recommendation/portfolio/risk panels. Both
+repaint the activity log and system health, since both can append to
+either. A panel unrelated to an event's topic is never touched -- the "no
+unnecessary rerenders" requirement, enforced by dispatch rather than by
+hoping Textual's own diffing absorbs the waste.
 """
 
 from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Sequence
+from decimal import Decimal
 from typing import ClassVar
 
 from rich.text import Text
@@ -53,6 +55,9 @@ from textual.css.query import NoMatches
 from textual.timer import Timer
 from textual.widgets import DataTable, Digits, Footer, Header, RichLog, Static
 
+from soccer_quant.core.identifiers import CanonicalId
+from soccer_quant.core.markets import Runner
+from soccer_quant.core.types import DecimalOdds
 from soccer_quant.pipelines.live_loop import RecommendationUpdate
 from soccer_quant.streaming.events import EventBus, StreamEvent, Subscription, Topic
 from soccer_quant.terminal.state import (
@@ -70,6 +75,15 @@ _EV_NEGATIVE = "bold red"
 _MOVE_UP = "green"
 _MOVE_DOWN = "red3"
 _MUTED = "dim"
+_FLASH = "bold yellow"
+"""A cell whose value differs from what the *previous* repaint showed --
+reuses the "just moved" yellow `MarketMonitorPanel`'s own `CHANGED` column
+and the activity log's `odds_movement` entries already use, rather than
+inventing a second color for the same idea. Compared against a panel-local
+`dict[key, last_rendered_value]`, updated after every `refresh_from` call --
+the 15 Hz repaint timer (ADR-0014) is the only clock this needs, since a
+value unchanged since the *previous* repaint renders in its normal style
+again on the very next one. No new timer, no state-layer change."""
 
 _ACTIVITY_STYLE: dict[str, str] = {
     "recommendation": "white",
@@ -84,17 +98,117 @@ def _ev_text(value: float) -> Text:
     return Text(f"{value:+.3f}", style=_EV_POSITIVE if value >= 0 else _EV_NEGATIVE)
 
 
+_GAUGE_WIDTH = 12
+_GAUGE_GOOD = "bold green"
+_GAUGE_WARN = "yellow"
+_GAUGE_BAD = "bold red"
+
+
+def _gauge_bar(
+    value: float,
+    *,
+    warn: float,
+    bad: float,
+    higher_is_worse: bool,
+    bar_lo: float,
+    bar_hi: float,
+    width: int = _GAUGE_WIDTH,
+) -> tuple[str, str]:
+    """A filled/empty block bar plus the color band `value` falls in --
+    presentation over an already-computed `RiskSnapshot`/
+    `SystemHealthSnapshot` field, never a second measurement of it.
+
+    `warn`/`bad` are *display* thresholds -- the same kind of color-band
+    convention a real risk terminal draws (a 5%/20% risk-of-ruin split, a
+    Sharpe of 1.0 as "good"), not a recomputation: the value colored and
+    filled here is exactly what `risk.metrics`/`risk.simulation` returned.
+    `bar_lo`/`bar_hi` set the bar's own display range and are independent
+    of `warn`/`bad` -- a value beyond either end clamps to an empty/full
+    bar rather than under/overflowing it.
+    """
+    if higher_is_worse:
+        style = _GAUGE_BAD if value >= bad else _GAUGE_WARN if value >= warn else _GAUGE_GOOD
+    else:
+        style = _GAUGE_BAD if value < bad else _GAUGE_WARN if value < warn else _GAUGE_GOOD
+    span = bar_hi - bar_lo
+    fraction = 0.0 if span <= 0 else max(0.0, min(1.0, (value - bar_lo) / span))
+    filled = round(fraction * width)
+    return "█" * filled + "░" * (width - filled), style
+
+
+_THROUGHPUT_DISPLAY_MAX = 50.0
+"""Display scale for the System Health throughput bar -- not a target or a
+capacity limit, just what "full" means on screen. This dashboard sustained
+~32-35 events/sec under real replay load post-fix (M14 commit 4's own
+manual QA pass, `docs/HANDOFF_M14.md`), so 50 keeps a realistic sustained
+rate from pinning the bar at max."""
+
+
+def _intensity_bar(value: float, *, hi: float, width: int = _GAUGE_WIDTH) -> str:
+    """A neutral (uncolored) magnitude bar: how full it is says nothing
+    about good or bad, only how close `value` is to `hi`'s own display
+    scale -- unlike `_gauge_bar`, appropriate for a metric like throughput
+    where more is neither better nor worse on its own."""
+    fraction = 0.0 if hi <= 0 else max(0.0, min(1.0, value / hi))
+    filled = round(fraction * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+_SPARK_BLOCKS = "▁▂▃▄▅▆▇█"
+_SPARKLINE_WIDTH = 24
+"""Displayed points, independent of `FixtureBook.history`'s own storage
+bound (`_PRICE_HISTORY_LENGTH` = 60): the state layer keeps more than one
+row can legibly show, and this panel takes only the most recent slice --
+the same "store more than you render" split `RecommendationPanel`'s own
+`_DISPLAY_LIMIT` already establishes against its fuller `TerminalState`
+history."""
+
+
+def _sparkline(values: Sequence[Decimal]) -> str:
+    """A compact trend as 8-level Unicode blocks -- real values only,
+    never interpolated. Used for both `FixturesPanel`'s per-runner price
+    trend (a `DataTable` cell) and `PortfolioPanel`'s available-bankroll
+    trend (plain text). `Textual`'s own `Sparkline` widget cannot be
+    embedded inside a `DataTable` cell (it is a `Widget`, not a Rich
+    renderable a table cell can hold), so this renders the same idea as
+    plain text everywhere -- the same technique `FixturesPanel`'s movement
+    glyph and `MarketMonitorPanel`'s `CHANGED` marker already use for
+    compact, table-cell-native signal.
+
+    Fewer than two points has no trend to show (a single block would imply
+    one, not state one), so this returns empty rather than a misleadingly
+    flat glyph.
+    """
+    if len(values) < 2:
+        return ""
+    floats = [float(value) for value in values[-_SPARKLINE_WIDTH:]]
+    low, high = min(floats), max(floats)
+    if high == low:
+        return _SPARK_BLOCKS[0] * len(floats)
+    span = high - low
+    return "".join(
+        _SPARK_BLOCKS[round((value - low) / span * (len(_SPARK_BLOCKS) - 1))] for value in floats
+    )
+
+
 class FixturesPanel(Vertical):
     """Live Fixtures: one row per fixture-market-bookmaker-selection, with
     the book's current price and a movement glyph. Updated incrementally,
     one row/cell at a time, since odds are this dashboard's highest-rate
-    topic."""
+    topic. A price that changed since the *previous* repaint flashes
+    (`_FLASH`) for exactly one repaint cycle, so a tick is visible even at
+    15 Hz rather than only inferable from the (persistent) movement glyph.
+    """
 
     DEFAULT_CSS = """
     FixturesPanel { border: round $accent; padding: 0 1; }
     """
 
-    _COLUMNS = ("Fixture", "Mkt", "Book", "Sel", "Price", "Move", "Ticks")
+    _COLUMNS = ("Fixture", "Mkt", "Book", "Sel", "Price", "Trend", "Move", "Ticks")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_rendered_price: dict[str, DecimalOdds] = {}
 
     def compose(self) -> ComposeResult:
         yield DataTable(id="fixtures-table", zebra_stripes=True, cursor_type="row")
@@ -115,8 +229,13 @@ class FixturesPanel(Vertical):
                 )
                 glyph = book.movement(runner)
                 glyph_style = _MOVE_UP if glyph == "▲" else _MOVE_DOWN if glyph == "▼" else _MUTED
+                just_changed = self._last_rendered_price.get(key) != price
+                price_text = Text(f"{price:.2f}", style=_FLASH if just_changed else "")
+                self._last_rendered_price[key] = price
+                trend = Text(_sparkline(book.trend(runner)), style=glyph_style)
                 if key in table.rows:
-                    table.update_cell(key, col["Price"], f"{price:.2f}")
+                    table.update_cell(key, col["Price"], price_text)
+                    table.update_cell(key, col["Trend"], trend)
                     table.update_cell(key, col["Move"], Text(glyph, style=glyph_style))
                     table.update_cell(key, col["Ticks"], str(book.update_count))
                 else:
@@ -125,7 +244,8 @@ class FixturesPanel(Vertical):
                         book.market.market_type.value,
                         book.bookmaker,
                         str(runner.selection),
-                        f"{price:.2f}",
+                        price_text,
+                        trend,
                         Text(glyph, style=glyph_style),
                         str(book.update_count),
                         key=key,
@@ -169,6 +289,64 @@ class MarketMonitorPanel(Vertical):
                 ),
                 f"{tick.latency_seconds * 1000:.1f}",
             )
+
+
+class OpportunitiesPanel(Vertical):
+    """The best live opportunities right now, ranked by expected value
+    descending -- `TerminalState.live_edges()`'s own definition: the latest
+    *actionable* recommendation per selection. This is "what to look at
+    first"; `RecommendationPanel` below remains the full chronological
+    audit trail of every verdict, actionable or not.
+
+    Rebuilt in full on every refresh, unlike `FixturesPanel`'s incremental
+    `update_cell`: ranking order can change on any event (a new EV can
+    displace another selection's row), so there is no stable row identity
+    to update in place. This stays cheap for the same reason
+    `MarketMonitorPanel`'s own `clear()`-per-refresh does: row count is
+    bounded by the number of distinct live actionable selections, not by
+    event history.
+    """
+
+    DEFAULT_CSS = """
+    OpportunitiesPanel { border: round $success; padding: 0 1; }
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_rendered_ev: dict[tuple[CanonicalId, Runner], float] = {}
+
+    def compose(self) -> ComposeResult:
+        yield DataTable(
+            id="opportunities-table", zebra_stripes=True, cursor_type="row", show_cursor=False
+        )
+
+    def on_mount(self) -> None:
+        self.border_title = "TOP OPPORTUNITIES"
+        table = self.query_one(DataTable)
+        table.add_columns("#", "Fixture", "Mkt", "Book", "Sel", "EV", "Kelly%", "Stake", "Conf")
+
+    def refresh_from(self, edges: tuple[RecommendationUpdate, ...]) -> None:
+        table = self.query_one(DataTable)
+        table.clear()
+        for rank, update in enumerate(edges, start=1):
+            key = (update.fixture_id, update.runner)
+            just_changed = self._last_rendered_ev.get(key) != update.expected_value
+            normal_style = _EV_POSITIVE if update.expected_value >= 0 else _EV_NEGATIVE
+            ev_style = _FLASH if just_changed else normal_style
+            table.add_row(
+                str(rank),
+                str(update.fixture_id)[-12:],
+                update.runner.market.market_type.value,
+                update.bookmaker,
+                str(update.runner.selection),
+                Text(f"{update.expected_value:+.3f}", style=ev_style),
+                f"{update.kelly_fraction * 100:.1f}",
+                f"{update.stake:.2f}",
+                f"{update.recommendation.prediction.confidence:.2f}",
+            )
+        self._last_rendered_ev = {
+            (update.fixture_id, update.runner): update.expected_value for update in edges
+        }
 
 
 class RecommendationPanel(Vertical):
@@ -260,13 +438,17 @@ class PortfolioPanel(Vertical):
     def on_mount(self) -> None:
         self.border_title = "PORTFOLIO"
 
-    def refresh_from(self, snapshot: PortfolioSnapshot) -> None:
+    def refresh_from(
+        self, snapshot: PortfolioSnapshot, available_trend: tuple[Decimal, ...] = ()
+    ) -> None:
         self.query_one("#bankroll-digits", Digits).update(f"{snapshot.bankroll:.2f}")
         realized = "—" if snapshot.realized_pnl is None else f"{snapshot.realized_pnl:.2f}"
         unrealized = "—" if not snapshot.unrealized_pnl_available else "n/a"
+        trend = _sparkline(available_trend)
         body = (
             f"Exposure:    {snapshot.exposure:.2f}\n"
-            f"Available:   {snapshot.available_bankroll:.2f}\n"
+            f"Available:   {snapshot.available_bankroll:.2f}"
+            f"{f'  {trend}' if trend else ''}\n"
             f"Positions:   {len(snapshot.positions)} "
             f"({snapshot.open_order_count} orders)\n"
             f"Realized:    {realized}  (no settlement feed)\n"
@@ -292,6 +474,20 @@ class RiskPanel(Vertical):
     def on_mount(self) -> None:
         self.border_title = "RISK"
 
+    # (label, snapshot field, is-a-percentage, warn threshold, bad threshold,
+    # higher-is-worse, bar display lo, bar display hi) -- see `_gauge_bar`
+    # for what warn/bad/bar_lo/bar_hi mean. Sharpe and Sortino share one
+    # band (a naive >=1 "good"/<0 "bad" split is the same rough convention
+    # for both; refining it, if ever, is a display-only change here).
+    _GAUGES: ClassVar[tuple[tuple[str, str, bool, float, float, bool, float, float], ...]] = (
+        ("Risk of Ruin:", "risk_of_ruin", True, 0.05, 0.20, True, 0.0, 0.30),
+        ("Sharpe:", "sharpe_ratio", False, 1.0, 0.0, False, -1.0, 2.0),
+        ("Sortino:", "sortino_ratio", False, 1.0, 0.0, False, -1.0, 2.0),
+        ("Exp. Max DD:", "expected_max_drawdown", True, 0.10, 0.25, True, 0.0, 0.50),
+        ("VaR (95%):", "value_at_risk", True, 0.10, 0.25, True, 0.0, 0.50),
+        ("CVaR (95%):", "conditional_value_at_risk", True, 0.10, 0.25, True, 0.0, 0.50),
+    )
+
     def refresh_from(self, snapshot: RiskSnapshot) -> None:
         def fmt(value: float | None, pct: bool = False) -> str:
             if value is None:
@@ -308,16 +504,29 @@ class RiskPanel(Vertical):
                 return "∞" if value > 0 else "-∞"
             return f"{value * 100:.2f}%" if pct else f"{value:.3f}"
 
-        body = (
-            f"{snapshot.basis}\n"
-            f"Risk of Ruin:    {fmt(snapshot.risk_of_ruin, pct=True)}\n"
-            f"Sharpe:          {fmt(snapshot.sharpe_ratio)}\n"
-            f"Sortino:         {fmt(snapshot.sortino_ratio)}\n"
-            f"Exp. Max DD:     {fmt(snapshot.expected_max_drawdown, pct=True)}\n"
-            f"VaR (95%):       {fmt(snapshot.value_at_risk, pct=True)}\n"
-            f"CVaR (95%):      {fmt(snapshot.conditional_value_at_risk, pct=True)}\n"
-            f"\n"
-            f"Gate: {snapshot.approved_count} approved / "
+        body = Text(f"{snapshot.basis}\n")
+        for label, field, pct, warn, bad, higher_is_worse, bar_lo, bar_hi in self._GAUGES:
+            value: float | None = getattr(snapshot, field)
+            body.append(f"{label:<15}")
+            # A bar is only meaningful for a finite number -- None/nan/inf
+            # keep the same plain `fmt()` text a gauge cannot represent.
+            if value is not None and not math.isnan(value) and not math.isinf(value):
+                bar, style = _gauge_bar(
+                    value,
+                    warn=warn,
+                    bad=bad,
+                    higher_is_worse=higher_is_worse,
+                    bar_lo=bar_lo,
+                    bar_hi=bar_hi,
+                )
+                body.append(bar, style=style)
+                body.append(" ")
+                body.append(fmt(value, pct=pct), style=style)
+            else:
+                body.append(fmt(value, pct=pct))
+            body.append("\n")
+        body.append(
+            f"\nGate: {snapshot.approved_count} approved / "
             f"{snapshot.shrunk_count} shrunk / {snapshot.vetoed_count} vetoed\n"
             f"Last: {snapshot.last_gate_reason or '—'}"
         )
@@ -349,7 +558,8 @@ class SystemHealthPanel(Vertical):
         body.append("Status: ")
         body.append(f"{snapshot.provider_status.upper()}\n", style=status_style)
         body.append(f"Events: {snapshot.total_events}  ({topics or 'none yet'})\n")
-        body.append(f"Throughput: {snapshot.events_per_second:.2f} events/sec\n")
+        throughput_bar = _intensity_bar(snapshot.events_per_second, hi=_THROUGHPUT_DISPLAY_MAX)
+        body.append(f"Throughput: {throughput_bar} {snapshot.events_per_second:.2f} events/sec\n")
         last_latency = (
             "—"
             if snapshot.last_latency_seconds is None
@@ -408,7 +618,8 @@ class DashboardApp(App[None]):
     #right { width: 38%; }
     #right-top { height: 55%; }
     RecommendationPanel { height: 1fr; }
-    FixturesPanel { height: 40%; }
+    OpportunitiesPanel { height: 28%; }
+    FixturesPanel { height: 32%; }
     MarketMonitorPanel { height: 1fr; }
     ActivityLogPanel { height: 12; }
     """
@@ -448,6 +659,7 @@ class DashboardApp(App[None]):
         self._repaint_timer: Timer | None = None
         self._dirty_topics: set[Topic] = set()
 
+        self._opportunities = OpportunitiesPanel()
         self._fixtures = FixturesPanel()
         self._monitor = MarketMonitorPanel()
         self._recommendations = RecommendationPanel()
@@ -460,6 +672,7 @@ class DashboardApp(App[None]):
         yield Header(show_clock=True)
         with Horizontal(id="main"):
             with Vertical(id="left"):
+                yield self._opportunities
                 yield self._fixtures
                 yield self._recommendations
             with Vertical(id="right"):
@@ -546,8 +759,11 @@ class DashboardApp(App[None]):
                 self._fixtures.refresh_from(self._state.fixtures())
                 self._monitor.refresh_from(self._state.recent_ticks())
             if Topic.RECOMMENDATION in topics:
+                self._opportunities.refresh_from(self._state.live_edges())
                 self._recommendations.refresh_from(self._state.recommendations())
-                self._portfolio.refresh_from(self._state.portfolio())
+                self._portfolio.refresh_from(
+                    self._state.portfolio(), self._state.available_bankroll_trend()
+                )
                 self._risk.refresh_from(self._state.risk())
             self._activity.refresh_from(self._state.activity_log())
             self._health.refresh_from(self._state.system_health())
