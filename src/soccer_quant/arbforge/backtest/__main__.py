@@ -239,6 +239,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"(skipped rows: {loaded.skipped_rows})",
         file=sys.stderr,
     )
+    if loaded.synthetic_rows and loaded.real_rows:
+        # A single marked row must not exempt a run on real data from the
+        # trial ledger (review 3 #2).
+        parser.error(
+            f"refusing to mix {loaded.synthetic_rows} synthetic-marked rows with "
+            f"{loaded.real_rows} real rows; pass only one kind"
+        )
     synthetic = args.synthetic or loaded.synthetic_rows > 0
     if synthetic and not args.synthetic:
         print(
@@ -261,11 +268,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     strategies = strategy_names(models, totals_models)
     prior, code = 0, ""
     if not synthetic:  # synthetic runs are never trusted, so they aren't trials
-        code = strategy_code_fingerprint()
+        code = strategy_code_fingerprint(
+            settings, min_train_seasons=args.min_train_seasons, min_bets=args.min_bets
+        )
+        data = data_fingerprint(matches)
         conn = connect(settings.db_path)
         try:
-            prior = prior_trials(conn, strategies, code)
-            log_trials(conn, strategies, code=code, data=data_fingerprint(matches), now=utc_now())
+            prior = prior_trials(conn, strategies, code, data)
+            log_trials(conn, strategies, code=code, data=data, now=utc_now())
         finally:
             conn.close()
     report = run_backtest(

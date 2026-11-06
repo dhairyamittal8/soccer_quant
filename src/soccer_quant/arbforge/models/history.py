@@ -92,7 +92,9 @@ class LoadReport:
     skipped_rows: int = 0
     files: int = 0
     synthetic_rows: int = 0
-    """Rows written by `models.synthetic` (never trusted, never recorded)."""
+    """Parsed rows written by `models.synthetic` (never trusted, never recorded)."""
+    real_rows: int = 0
+    """Parsed rows without the synthetic marker."""
 
 
 def _price(row: Mapping[str, str], col: str) -> Decimal | None:
@@ -179,8 +181,6 @@ def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
     """Parse one file's rows; seasons are assigned from that file's calendar."""
     parsed: list[HistoricalMatch] = []
     for row in rows:
-        if (row.get(SYNTHETIC_COLUMN) or "").strip():
-            report.synthetic_rows += 1
         try:
             kickoff = _kickoff(row)
             home, away = row["HomeTeam"].strip(), row["AwayTeam"].strip()
@@ -195,6 +195,10 @@ def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
         pre_ou = {k: o for k, p in TOTALS_PRE.items() if (o := _pair(row, p)) is not None}
         close_ou = {k: o for k, p in TOTALS_CLOSE.items() if (o := _pair(row, p)) is not None}
         season = _month_rule(kickoff)  # provisional; see assign_seasons
+        if (row.get(SYNTHETIC_COLUMN) or "").strip():
+            report.synthetic_rows += 1
+        else:
+            report.real_rows += 1
         parsed.append(
             HistoricalMatch(
                 league=(row.get("Div") or "?").strip(),
