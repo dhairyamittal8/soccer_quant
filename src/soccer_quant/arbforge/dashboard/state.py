@@ -16,6 +16,7 @@ from typing import Any
 
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.fetcher.planner import (
+    done_keys,
     kickoffs_from_db,
     last_credits_remaining,
     plan_fetches,
@@ -111,6 +112,7 @@ def build_state(
         now=now,
         settings=settings,
         credits_remaining=last_credits_remaining(conn),
+        done=done_keys(conn),
     )
     summary = summarize(conn, starting_bankroll=settings.bankroll)
     last_fetch = conn.execute(

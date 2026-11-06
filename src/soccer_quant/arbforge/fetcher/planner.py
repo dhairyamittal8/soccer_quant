@@ -65,34 +65,43 @@ def plan_fetches(
     now: datetime,
     settings: ArbForgeSettings,
     credits_remaining: int | None,
+    done: set[tuple[str, str, str]] | None = None,
     horizon: timedelta = timedelta(hours=48),
     closing_lead: timedelta = timedelta(minutes=5),
     prematch_lead: timedelta = timedelta(hours=6),
     cluster_gap: timedelta = timedelta(minutes=45),
 ) -> FetchPlan:
+    """`kickoffs` may include kickoffs that already happened today. Days and
+    kickoff clusters are computed over *all* of a day's kickoffs, so a fetch's
+    planned time (its run-once key) never shifts when an earlier kickoff of
+    the same day passes. Fetches past their deadline, and those in `done`
+    (`(sport, kind, iso planned time)` already run), are neither planned nor
+    charged to the budget."""
+    done = done or set()
     cost = len(settings.markets) * settings.book_groups
     closing: list[PlannedFetch] = []
     prematch: list[PlannedFetch] = []
     for sport in settings.sports:
-        upcoming = [k for k in kickoffs.get(sport, []) if now < k <= now + horizon]
-        if not upcoming:
+        relevant = sorted(k for k in kickoffs.get(sport, []) if k <= now + horizon)
+        if not any(k > now for k in relevant):
             continue
-        for start in _clusters(upcoming, cluster_gap):
-            closing.append(PlannedFetch(start - closing_lead, sport, "closing", cost, start))
-        days = sorted({k.date() for k in upcoming})
-        for day in days:
-            first = min(k for k in upcoming if k.date() == day)
-            # Deterministic time (never "now"): the run-once key must be stable
-            # across cron ticks, or a late prematch sweep would repeat every tick.
+        for day in sorted({k.date() for k in relevant}):
+            todays = [k for k in relevant if k.date() == day]
+            for start in _clusters(todays, cluster_gap):
+                closing.append(PlannedFetch(start - closing_lead, sport, "closing", cost, start))
+            first = todays[0]
             prematch.append(
                 PlannedFetch(first - prematch_lead, sport, "prematch", cost, first - closing_lead)
             )
 
+    def live(f: PlannedFetch) -> bool:
+        return f.deadline > now and (f.sport_key, f.kind, to_iso(f.at)) not in done
+
     plan = FetchPlan()
     budget = None if credits_remaining is None else credits_remaining - settings.min_credits_reserve
     plan.budget = budget
-    keep_closing = sorted(closing, key=lambda f: f.at)
-    keep_prematch = sorted(prematch, key=lambda f: f.at)
+    keep_closing = sorted(filter(live, closing), key=lambda f: f.at)
+    keep_prematch = sorted(filter(live, prematch), key=lambda f: f.at)
     if budget is not None:
         while keep_prematch and cost * (len(keep_closing) + len(keep_prematch)) > budget:
             plan.dropped.append(keep_prematch.pop())
@@ -102,10 +111,19 @@ def plan_fetches(
     return plan
 
 
+def done_keys(conn: sqlite3.Connection) -> set[tuple[str, str, str]]:
+    return {
+        (r["sport_key"], r["kind"], r["planned_at"])
+        for r in conn.execute("SELECT sport_key, kind, planned_at FROM planned_runs")
+    }
+
+
 def kickoffs_from_db(conn: sqlite3.Connection, *, now: datetime) -> dict[str, list[datetime]]:
     out: dict[str, list[datetime]] = {}
     for r in conn.execute(
-        "SELECT sport_key, commence_time FROM events WHERE commence_time > ?", (to_iso(now),)
+        # Include today's earlier kickoffs: they anchor stable fetch keys.
+        "SELECT sport_key, commence_time FROM events WHERE commence_time > ?",
+        (to_iso(now - timedelta(hours=24)),),
     ):
         out.setdefault(r["sport_key"], []).append(from_iso(r["commence_time"]))
     return out
@@ -123,10 +141,7 @@ def due_fetches(conn: sqlite3.Connection, plan: FetchPlan, *, now: datetime) -> 
     """Planned fetches with `at <= now < deadline` that haven't run yet. A
     missed fetch is caught up on the next tick, as long as it's still useful,
     and runs exactly once (keyed by its deterministic planned time)."""
-    done = {
-        (r["sport_key"], r["kind"], r["planned_at"])
-        for r in conn.execute("SELECT sport_key, kind, planned_at FROM planned_runs")
-    }
+    done = done_keys(conn)
     return [
         f
         for f in plan.fetches

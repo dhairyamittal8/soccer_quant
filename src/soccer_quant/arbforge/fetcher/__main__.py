@@ -32,6 +32,7 @@ from soccer_quant.arbforge.fetcher.normalize import normalize_events
 from soccer_quant.arbforge.fetcher.odds_api import PROVIDER_ID, OddsApiClient
 from soccer_quant.arbforge.fetcher.planner import (
     FetchPlan,
+    done_keys,
     due_fetches,
     kickoffs_from_db,
     last_credits_remaining,
@@ -69,6 +70,7 @@ def _plan(
         now=now,
         settings=settings,
         credits_remaining=last_credits_remaining(conn),
+        done=done_keys(conn),
     )
 
 

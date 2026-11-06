@@ -10,6 +10,7 @@ from soccer_quant.arbforge import db
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.fetcher.__main__ import main
 from soccer_quant.arbforge.fetcher.planner import (
+    done_keys,
     due_fetches,
     kickoffs_from_db,
     last_credits_remaining,
@@ -102,7 +103,8 @@ def test_db_helpers(tmp_path: Path) -> None:
         " VALUES (?,?,?,?,?)",
         (db.to_iso(NOW), "odds", "soccer_epl", 200, 321),
     )
-    assert kickoffs_from_db(conn, now=NOW) == {"soccer_epl": [ko(3)]}
+    # Earlier kickoffs within 24h are included: they anchor stable fetch keys.
+    assert sorted(kickoffs_from_db(conn, now=NOW)["soccer_epl"]) == [ko(-3), ko(3)]
     assert last_credits_remaining(conn) == 321
 
 
@@ -149,3 +151,38 @@ def test_cli_events_all_errors(
     monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl"]')
     assert main(["events"], http=FakeHttp([(500, {}, None)])) == 1
     assert "ERROR" in capsys.readouterr().err
+
+
+def test_full_matchday_runs_each_fetch_once(tmp_path: Path) -> None:
+    """Review #4: prematch keys must not shift as the day's kickoffs pass."""
+    conn = db.connect(tmp_path / "x.sqlite3")
+    day = datetime(2026, 11, 7, tzinfo=UTC)
+    kicks = [day + timedelta(hours=h) for h in (12.5, 15, 17.5, 20)]
+    runs: list[tuple[str, str]] = []
+    t = day + timedelta(hours=5)
+    while t < day + timedelta(hours=22):
+        plan = plan_fetches(
+            {"soccer_epl": kicks}, now=t, settings=S, credits_remaining=None, done=done_keys(conn)
+        )
+        for f in due_fetches(conn, plan, now=t):
+            mark_ran(conn, f, now=t)
+            runs.append((f.kind, f.at.strftime("%H:%M")))
+        t += timedelta(minutes=5)
+    assert runs.count(("prematch", "06:30")) == 1
+    assert sum(k == "prematch" for k, _ in runs) == 1
+    assert sorted(a for k, a in runs if k == "closing") == ["12:25", "14:55", "17:25", "19:55"]
+
+
+def test_budget_ignores_fetches_already_run(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "x.sqlite3")
+    kickoffs = {"soccer_epl": [ko(6), ko(9)]}
+    full = plan_fetches(kickoffs, now=NOW, settings=S, credits_remaining=None)
+    for f in full.fetches:
+        if f.kind == "prematch":
+            mark_ran(conn, f, now=NOW)
+    reserve = S.min_credits_reserve
+    plan = plan_fetches(
+        kickoffs, now=NOW, settings=S, credits_remaining=reserve + 2 * COST, done=done_keys(conn)
+    )
+    assert [f.kind for f in plan.fetches] == ["closing", "closing"]
+    assert plan.dropped == []
