@@ -67,7 +67,7 @@ def open_exposure(conn: sqlite3.Connection) -> dict[str, Decimal]:
     """Staked, unsettled, non-arb paper exposure per event."""
     rows = conn.execute(
         """SELECT b.event_id, b.stake FROM paper_bets b
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            WHERE s.bet_id IS NULL AND b.kind = 'ev'"""
     ).fetchall()
     out: dict[str, Decimal] = {}
@@ -90,7 +90,7 @@ def _cap_fixture_exposure(
     logged: dict[tuple[str, str, str, str, str, str], Decimal] = {}
     for r in conn.execute(
         """SELECT b.event_id, b.bookmaker, b.market, b.point, b.outcome, b.price, b.stake
-           FROM paper_bets b LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           FROM paper_bets b LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            WHERE s.bet_id IS NULL AND b.kind = 'ev'"""
     ).fetchall():
         key = (r["event_id"], r["bookmaker"], r["market"], r["point"], r["outcome"], r["price"])
@@ -152,7 +152,7 @@ def _cap_fixture_exposure(
 
 def current_bankroll(conn: sqlite3.Connection, start: Decimal) -> Decimal:
     """Paper bankroll for sizing: starting bankroll plus settled P&L."""
-    row = conn.execute("SELECT pnl FROM bet_settlements").fetchall()
+    row = conn.execute("SELECT pnl FROM effective_settlements").fetchall()
     return start + sum((Decimal(r["pnl"]) for r in row), Decimal(0))
 
 

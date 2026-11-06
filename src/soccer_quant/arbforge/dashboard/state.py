@@ -69,7 +69,7 @@ def reliability(conn: sqlite3.Connection, bins: int = 10) -> list[dict[str, floa
     """Flagged fair probability vs observed win rate on settled win/loss bets."""
     rows = conn.execute(
         """SELECT b.fair_probability AS p, s.result FROM paper_bets b
-           JOIN bet_settlements s USING (bet_id) WHERE s.result IN ('win','loss')"""
+           JOIN effective_settlements s USING (bet_id) WHERE s.result IN ('win','loss')"""
     ).fetchall()
     pairs = [(float(r["p"]), 1.0 if r["result"] == "win" else 0.0) for r in rows]
     table, _ = calibration_bins(pairs, bins)
@@ -124,7 +124,7 @@ def build_state(
                   b.probability_source, b.trusted, c.closing_price, s.result, s.pnl
            FROM paper_bets b JOIN events e ON e.event_id = b.event_id
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            ORDER BY b.bet_id DESC LIMIT 50"""
     ).fetchall()
     return {

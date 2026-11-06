@@ -31,6 +31,7 @@ _APPEND_ONLY_TABLES = (
     "bet_settlements",
     "model_gate_results",
     "backtest_trials",
+    "bet_settlement_corrections",
 )
 
 _SCHEMA = """
@@ -137,6 +138,31 @@ CREATE TABLE IF NOT EXISTS bet_settlements (
     pnl        TEXT NOT NULL,
     settled_at TEXT NOT NULL
 );
+
+-- Corrections are new rows (CLAUDE.md rule 2): a wrong settlement (for
+-- example a cup tie scored after extra time) is never edited; a correction
+-- row supersedes it. Readers use `effective_settlements`.
+CREATE TABLE IF NOT EXISTS bet_settlement_corrections (
+    correction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bet_id        INTEGER NOT NULL REFERENCES bet_settlements(bet_id),
+    result        TEXT NOT NULL CHECK (result IN ('win', 'loss', 'push', 'void')),
+    pnl           TEXT NOT NULL,
+    reason        TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    corrected_at  TEXT NOT NULL
+);
+
+-- The settlement in force: the latest correction if any, else the original.
+-- `settled_at` stays the original time so the equity curve keeps its order.
+CREATE VIEW IF NOT EXISTS effective_settlements AS
+SELECT s.bet_id,
+       COALESCE(c.result, s.result) AS result,
+       COALESCE(c.pnl, s.pnl)       AS pnl,
+       s.settled_at                 AS settled_at,
+       c.corrected_at               AS corrected_at
+FROM bet_settlements s
+LEFT JOIN bet_settlement_corrections c
+  ON c.correction_id = (SELECT MAX(correction_id) FROM bet_settlement_corrections x
+                        WHERE x.bet_id = s.bet_id);
 
 -- Planned fetches already executed (so a cron-driven `due` runs each once).
 CREATE TABLE IF NOT EXISTS planned_runs (

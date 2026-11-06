@@ -19,6 +19,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 10 | Strategy attribution in summary/dashboard (by kind, consensus source, steam/stale) | done |
 | 11 | Exchange commission support (effective odds for exchange books in arb + EV) | done |
 | 12 | `arbforge report`: dated markdown daily report (ledger, CLV, gates, credits) | done |
+| 34 | Settlement corrections as new rows (`arbforge correct`, `effective_settlements` view) | done |
 | 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | done |
 | 14 | Palpable-error guard: arb/EV legs far off consensus are flagged suspect (books void obvious errors) | done |
 | 15 | Backtest slippage stress (price worse by x% at placement) | done |
@@ -73,3 +74,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - Nautilus 28-bit ids: a collision now raises instead of merging selections. Then fixed too: CSVs decode UTF-8 first (latin-1 fallback), so accented names match across seasons; synthetic-generator CSVs carry a marker column, and `--csv` on them runs as synthetic and refuses `--record`.
 - 18:58 UTC: #32 every non-synthetic backtest run logs its strategies + a code fingerprint (models, replay, gate, sizing) to append-only `backtest_trials`; the gate's Bonferroni count = this run + distinct earlier (strategy, code) versions. Identical re-runs add nothing; any model or staking tweak is a new trial forever.
 - 19:12 UTC: #33 `arbforge doctor [--network]`: read-only readiness check with the fix for each problem; exit 1 on any FAIL. In this sandbox: key empty, no CSVs, both data hosts refused by the proxy.
+- 19:50 UTC: #34 CLAUDE.md rule 2 said 'corrections are new rows' but there was no way to correct. Added the append-only `bet_settlement_corrections` table and the `effective_settlements` view (latest correction wins; the original row stays), used by every reader (summary, attribution, export, report, dashboard, scanner bankroll and exposure, Nautilus verify, doctor). `arbforge correct` requires a reason and recomputes P&L from the logged stake and price.

@@ -100,7 +100,7 @@ def load_ledger_bets(conn: sqlite3.Connection) -> list[LedgerBet]:
         """SELECT b.bet_id, b.event_id, e.home_team, e.away_team, e.commence_time, b.market,
                   b.point, b.outcome, b.flagged_at, b.price, b.stake, s.result
            FROM paper_bets b JOIN events e ON e.event_id = b.event_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            WHERE CAST(b.stake AS REAL) > 0
            ORDER BY b.flagged_at, b.bet_id"""
     ).fetchall()

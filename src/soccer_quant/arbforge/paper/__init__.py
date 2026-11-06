@@ -295,7 +295,7 @@ def settle_bets(conn: sqlite3.Connection, *, now: datetime) -> int:
            FROM paper_bets b
            JOIN events e ON e.event_id = b.event_id
            JOIN results r ON r.event_id = b.event_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            WHERE s.bet_id IS NULL"""
     ).fetchall()
     with conn:
@@ -316,6 +316,39 @@ def settle_bets(conn: sqlite3.Connection, *, now: datetime) -> int:
                 (r["bet_id"], result, str(pnl), to_iso(now)),
             )
     return len(rows)
+
+
+RESULTS = ("win", "loss", "push", "void")
+
+
+def correct_settlement(
+    conn: sqlite3.Connection, bet_id: int, result: str, *, reason: str, now: datetime
+) -> Decimal:
+    """Supersede a bet's settlement with a new correction row (CLAUDE.md rule
+    2: nothing is edited or deleted). P&L is recomputed from the logged stake
+    and price. Returns the corrected P&L."""
+    if result not in RESULTS:
+        raise ValueError(f"result must be one of {RESULTS}")
+    if not reason.strip():
+        raise ValueError("a correction needs a reason")
+    row = conn.execute(
+        """SELECT b.stake, b.price, s.result FROM paper_bets b
+           JOIN effective_settlements s ON s.bet_id = b.bet_id WHERE b.bet_id = ?""",
+        (bet_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"bet {bet_id} has no settlement to correct (settle it first)")
+    if row["result"] == result:
+        raise ValueError(f"bet {bet_id} is already settled as {result}")
+    stake, price = Decimal(row["stake"]), Decimal(row["price"])
+    pnl = stake * (price - 1) if result == "win" else -stake if result == "loss" else _ZERO
+    with conn:
+        conn.execute(
+            """INSERT INTO bet_settlement_corrections (bet_id, result, pnl, reason, corrected_at)
+               VALUES (?,?,?,?,?)""",
+            (bet_id, result, str(pnl), reason.strip(), to_iso(now)),
+        )
+    return pnl
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,7 +389,7 @@ def summarize(
             FROM paper_bets b
             JOIN events e ON e.event_id = b.event_id
             LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
-            LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+            LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
             {where}
             ORDER BY COALESCE(s.settled_at, ''), b.bet_id"""
     ).fetchall()
@@ -436,7 +469,7 @@ def attribution(conn: sqlite3.Connection) -> list[SegmentStats]:
                   c.closing_price, s.pnl
            FROM paper_bets b
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id"""
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id"""
     ).fetchall()
     acc: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
@@ -526,7 +559,7 @@ def export_csv(conn: sqlite3.Connection, path: Path) -> int:
                   s.result, s.pnl, s.settled_at
            FROM paper_bets b JOIN events e ON e.event_id = b.event_id
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            ORDER BY b.bet_id"""
     ).fetchall()
     path.parent.mkdir(parents=True, exist_ok=True)

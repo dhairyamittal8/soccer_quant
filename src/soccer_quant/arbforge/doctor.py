@@ -145,7 +145,7 @@ def _ledger(conn: sqlite3.Connection, now: datetime) -> Check:
                   SUM(s.bet_id IS NULL AND e.commence_time < ?) AS unsettled
            FROM paper_bets b JOIN events e ON e.event_id = b.event_id
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
-           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id""",
+           LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id""",
         (to_iso(now - timedelta(minutes=5)), to_iso(now - timedelta(hours=3))),
     ).fetchone()
     bets, no_close, unsettled = row["bets"], row["no_close"] or 0, row["unsettled"] or 0

@@ -84,6 +84,7 @@ gate row. Run the backtest with `--synthetic` for an offline smoke test
 | Record closing lines (after kickoff) | `... arbforge close` | 0 |
 | Pull final scores | `... arbforge.fetcher scores` | ~2 per league |
 | Settle | `... arbforge settle` | 0 |
+| Fix a wrong settlement (new row, original kept) | `... arbforge correct --bet-id N --result loss --reason "90 min was 1-1"` | 0 |
 | Summary + attribution | `... arbforge summary` | 0 |
 | Daily report + CLV drift alert | `... arbforge report` → `data/reports/YYYY-MM-DD.md` | 0 |
 | Export ledger | `... arbforge export` → `data/exports/ledger.csv` | 0 |
