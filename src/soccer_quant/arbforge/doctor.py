@@ -228,11 +228,15 @@ def diagnose(
     now: datetime,
     data_dir: Path,
     probe: Callable[[str], int] | None = None,
+    history: bool = True,
 ) -> list[Check]:
     """`conn` should be read-only (`open_readonly`); None means no DB yet.
-    DB checks run only on a current-schema database."""
+    DB checks run only on a current-schema database. `history=False` skips
+    parsing the CSVs (the dashboard refreshes every minute)."""
     schema = _schema(conn)
-    checks = [_key(settings), schema, _history(data_dir)]
+    checks = [_key(settings), schema]
+    if history:
+        checks.append(_history(data_dir))
     if conn is not None and schema.status == OK:
         checks += _fetches(conn, settings, now)
         checks += [_gate(conn), _ledger(conn, now)]

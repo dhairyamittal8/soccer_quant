@@ -58,7 +58,11 @@
   <div class="banner">Paper trading only. Nothing here places a bet or touches a sportsbook account.
     <span id="trust"></span></div>
 
+  <div class="banner" id="halt" hidden></div>
   <div class="kpis" id="kpis"></div>
+
+  <h2>Readiness</h2>
+  <div class="tablewrap" id="readiness"></div>
 
   <h2>Paper bankroll</h2>
   <div id="equity"></div>
@@ -291,6 +295,17 @@ function render(s) {
     {label: "Failed checks", get: r => r.failed_checks.join(", ") || "-"},
     {label: "Evaluated", get: r => when(r.evaluated_at)},
   ], s.gates, "No backtest recorded yet. Run: python -m soccer_quant.arbforge.backtest --csv <dir> --record"));
+
+  const halt = $("halt");
+  halt.hidden = !s.halt;
+  halt.textContent = s.halt ? `Circuit breaker on: ${s.halt}. +EV flags are logged with stake 0.` : "";
+  const kind = st => st === "ok" ? "ok" : st === "FAIL" ? "bad" : "";
+  $("readiness").replaceChildren(table([
+    {label: "Check", get: r => r.name},
+    {label: "Status", get: r => tag(r.status, kind(r.status))},
+    {label: "Detail", get: r => r.detail},
+    {label: "Fix", get: r => r.fix || "–"},
+  ], s.readiness || [], "No checks."));
 
   $("plansub").textContent = `Next ${(s.plan || []).length} planned sweeps · ~${s.plan_credits ?? 0} credits planned`
     + ` · budget ${s.plan_budget ?? "unknown"}` + (s.plan_dropped ? ` · ${s.plan_dropped} dropped for budget` : "");

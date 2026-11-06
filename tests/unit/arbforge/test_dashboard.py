@@ -58,6 +58,11 @@ class TestState:
         assert conn.execute("SELECT COUNT(*) FROM paper_bets").fetchone()[0] == before
         assert state["paper_only"] is True
         assert state["ev_trusted"] is False
+        assert state["halt"] is None
+        names = {c["name"]: c["status"] for c in state["readiness"]}
+        assert names["db schema"] == "ok"
+        assert "history csvs" not in names  # skipped on every refresh
+        assert all(not c["name"].startswith("network") for c in state["readiness"])
         assert state["feed"]["credits_remaining"] == 420
         assert state["arbs"]
         assert state["ev_bets"]

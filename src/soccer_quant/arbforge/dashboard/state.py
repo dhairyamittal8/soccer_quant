@@ -12,9 +12,11 @@ import math
 import sqlite3
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.doctor import diagnose
 from soccer_quant.arbforge.fetcher.planner import (
     done_keys,
     kickoffs_from_db,
@@ -127,9 +129,15 @@ def build_state(
            LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            ORDER BY b.bet_id DESC LIMIT 50"""
     ).fetchall()
+    readiness = [
+        {"name": c.name, "status": c.status, "detail": c.detail, "fix": c.fix}
+        for c in diagnose(conn, settings, now=now, data_dir=Path("."), history=False)
+    ]
     return {
         "generated_at": now.isoformat(),
         "paper_only": True,
+        "halt": result.halt,
+        "readiness": readiness,
         "bankroll": {
             "start": float(settings.bankroll),
             "current": float(summary.bankroll),
