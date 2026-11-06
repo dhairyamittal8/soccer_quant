@@ -100,3 +100,28 @@ def test_single_snapshot_unknown_market_and_btts(conn: sqlite3.Connection) -> No
         )
     moves = sharp_moves(conn, now=NOW, sharp_books=("pinnacle",))
     assert {(m.market, m.outcome) for m in moves} == {("btts", "Yes"), ("btts", "No")}
+
+
+def test_later_small_tick_does_not_reset_move_time(conn: sqlite3.Connection) -> None:
+    """Review #6: a soft book that repriced after the real move is not 'stale'
+    just because the sharp book ticked slightly afterwards."""
+    move = NOW - timedelta(minutes=80)
+    add_book(conn, "pinnacle", h2h("2.40", "3.40", "3.10"), at=NOW - timedelta(minutes=110))
+    add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"), at=move)  # the real move
+    add_book(conn, "pinnacle", h2h("2.07", "3.55", "3.78"), at=NOW - timedelta(minutes=5))  # tick
+    add_book(
+        conn,
+        "fanduel",
+        h2h("2.25", "3.40", "3.50"),
+        at=NOW - timedelta(minutes=2),
+        book_update=NOW - timedelta(minutes=50),
+    )  # repriced after the move
+    moves = [
+        m for m in sharp_moves(conn, now=NOW, sharp_books=("pinnacle",)) if m.outcome == "Home"
+    ]
+    assert moves[0].moved_at == move
+    settings = S.model_copy(update={"max_quote_age_minutes": 120})
+    result = scan(conn, settings, now=NOW)
+    home = [i for i, b in enumerate(result.ev_bets) if b.outcome == "Home"]
+    assert home
+    assert not result.steam[home[0]].stale

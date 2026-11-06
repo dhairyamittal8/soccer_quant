@@ -83,9 +83,14 @@ def sharp_moves(
         ]
         if len(complete) < 2:
             continue
-        (_, first), (last_stamp, last) = complete[0], complete[-1]
+        (_, first), (_, last) = complete[0], complete[-1]
         for i, outcome in enumerate(wanted):
             if abs(last[i] - first[i]) >= min_move:
+                # When the move happened: the first snapshot past the threshold,
+                # not the latest tick (a later small tick must not reset it).
+                crossed = next(
+                    stamp for stamp, probs in complete if abs(probs[i] - first[i]) >= min_move
+                )
                 moves.append(
                     SharpMove(
                         event_id=event_id,
@@ -95,7 +100,7 @@ def sharp_moves(
                         bookmaker=book,
                         prob_before=first[i],
                         prob_after=last[i],
-                        moved_at=from_iso(last_stamp),
+                        moved_at=from_iso(crossed),
                     )
                 )
     return moves
@@ -109,7 +114,11 @@ class SteamTag:
 
 
 def tag_ev_bets(
-    conn: sqlite3.Connection, bets: list[EvOpportunity], moves: list[SharpMove]
+    conn: sqlite3.Connection,
+    bets: list[EvOpportunity],
+    moves: list[SharpMove],
+    *,
+    now: datetime | None = None,
 ) -> dict[int, SteamTag]:
     """Index into `bets` -> steam tag, for EV bets whose outcome the sharp
     book moved *toward* (prob up)."""
@@ -121,8 +130,16 @@ def tag_ev_bets(
             continue
         row = conn.execute(
             """SELECT MAX(book_last_update) AS upd FROM quotes
-               WHERE event_id=? AND bookmaker=? AND market=? AND point=? AND outcome=?""",
-            (bet.event.event_id, bet.bookmaker, bet.market, bet.point, bet.outcome),
+               WHERE event_id=? AND bookmaker=? AND market=? AND point=? AND outcome=?
+                 AND fetched_at <= ?""",
+            (
+                bet.event.event_id,
+                bet.bookmaker,
+                bet.market,
+                bet.point,
+                bet.outcome,
+                to_iso(now) if now else "9999",
+            ),
         ).fetchone()
         stale = row["upd"] is not None and from_iso(row["upd"]) < move.moved_at
         tags[i] = SteamTag(move=move, stale=stale)

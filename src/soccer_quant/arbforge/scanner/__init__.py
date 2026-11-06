@@ -59,7 +59,7 @@ def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime)
         markets=len(group_by_market(books)),
         arbs=tuple(find_arbs(books, settings)),
         ev_bets=tuple(ev_bets),
-        steam=tag_ev_bets(conn, ev_bets, moves),
+        steam=tag_ev_bets(conn, ev_bets, moves, now=now),
     )
 
 
