@@ -5,6 +5,8 @@
 - `close`: record closing lines for bets whose event has kicked off.
 - `settle`: settle bets that have a final score (run the fetcher's `scores` first).
 - `summary`: paper P&L, ROI, drawdown, CLV, and model-gate status.
+- `verify`: replay every staked paper bet through a NautilusTrader backtest
+  (backtest-only, ADR-0016) and check its fills and P&L against the ledger.
 
 Fetching odds is separate: `python -m soccer_quant.arbforge.fetcher odds`.
 """
@@ -48,7 +50,7 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge", description=__doc__)
-    parser.add_argument("command", choices=["scan", "close", "settle", "summary"])
+    parser.add_argument("command", choices=["scan", "close", "settle", "summary", "verify"])
     args = parser.parse_args(argv)
     settings = load_settings().arbforge
     conn = connect(settings.db_path)
@@ -86,6 +88,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"closing lines captured={report.captured} missing={report.missing}")
         elif args.command == "settle":
             print(f"settled={settle_bets(conn, now=now)}")
+        elif args.command == "verify":
+            from soccer_quant.integrations.nautilus.betting import load_ledger_bets, replay
+
+            bets = load_ledger_bets(conn)
+            nt = replay(bets, starting_balance=settings.bankroll)
+            ledger = summarize(conn, starting_bankroll=settings.bankroll)
+            match = nt.consistent and nt.pnl == ledger.pnl
+            print(
+                f"nautilus fills={len(nt.fills)}/{len(bets)} unfilled={nt.unfilled} "
+                f"settled={nt.settled} pnl={nt.pnl} ledger_pnl={ledger.pnl} "
+                f"{'MATCH' if match else 'MISMATCH'}"
+            )
+            return 0 if match else 1
         else:
             s = summarize(conn, starting_bankroll=settings.bankroll)
             gate = "PASSED" if gate_passed(conn, EV_METHOD_NAME) else "NOT PASSED"
