@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -132,7 +132,46 @@ def _kickoff(row: Mapping[str, str]) -> datetime:
     return datetime.combine(day, clock, tzinfo=UK).astimezone(UTC)
 
 
+SEASON_BREAK_DAYS = 35
+"""A gap this long before a July-September match starts a new season. The
+shortest real summer break in the big leagues was 48 days (2020)."""
+
+
+def _month_rule(kickoff: datetime) -> int:
+    local = kickoff.astimezone(UK)
+    return local.year if local.month >= 7 else local.year - 1
+
+
+def assign_seasons(matches: list[HistoricalMatch]) -> list[HistoricalMatch]:
+    """Season labels per league from the fixture calendar, not each row's month.
+
+    A row-by-row month rule mislabels the 2019-20 Covid restart (EPL ended
+    26 Jul 2020, Serie A 2 Aug 2020) as 2020-21. Here a league's season only
+    changes at a summer break: a gap of `SEASON_BREAK_DAYS` or more ending in
+    July-September. The first match's season comes from the month rule. Mid-
+    season breaks (the 2020 lockdown, the 2022 World Cup) never end in summer
+    months, so they don't split a season.
+    """
+    out: list[HistoricalMatch] = []
+    by_league: dict[str, list[HistoricalMatch]] = {}
+    for m in matches:
+        by_league.setdefault(m.league, []).append(m)
+    for league_matches in by_league.values():
+        ordered = sorted(league_matches, key=lambda m: m.kickoff)
+        season = _month_rule(ordered[0].kickoff)
+        previous = ordered[0].kickoff
+        for m in ordered:
+            local = m.kickoff.astimezone(UK)
+            if (m.kickoff - previous).days >= SEASON_BREAK_DAYS and 7 <= local.month <= 9:
+                season = max(season + 1, local.year)
+            previous = m.kickoff
+            out.append(m if m.season == season else replace(m, season=season))
+    return out
+
+
 def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
+    """Parse one file's rows; seasons are assigned from that file's calendar."""
+    parsed: list[HistoricalMatch] = []
     for row in rows:
         try:
             kickoff = _kickoff(row)
@@ -147,9 +186,8 @@ def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
         close = {k: t for k, p in CLOSE_BOOKS.items() if (t := _triple(row, p)) is not None}
         pre_ou = {k: o for k, p in TOTALS_PRE.items() if (o := _pair(row, p)) is not None}
         close_ou = {k: o for k, p in TOTALS_CLOSE.items() if (o := _pair(row, p)) is not None}
-        local = kickoff.astimezone(UK)
-        season = local.year if local.month >= 7 else local.year - 1
-        report.matches.append(
+        season = _month_rule(kickoff)  # provisional; see assign_seasons
+        parsed.append(
             HistoricalMatch(
                 league=(row.get("Div") or "?").strip(),
                 season=season,
@@ -164,6 +202,7 @@ def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
                 close_ou25=close_ou,
             )
         )
+    report.matches.extend(assign_seasons(parsed))
 
 
 def load_csvs(paths: Iterable[Path]) -> LoadReport:
