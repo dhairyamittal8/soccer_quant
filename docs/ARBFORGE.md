@@ -41,7 +41,8 @@ results can never be recorded or trusted.
 | Record closing lines (after kickoff) | `... arbforge close` | 0 |
 | Pull final scores | `... arbforge.fetcher scores` | ~2 per league |
 | Settle | `... arbforge settle` | 0 |
-| Summary | `... arbforge summary` | 0 |
+| Summary (incl. attribution) | `... arbforge summary` | 0 |
+| Daily report + CLV drift alert | `... arbforge report` → `data/reports/YYYY-MM-DD.md` | 0 |
 | Cross-check the ledger in NautilusTrader | `uv run python -m soccer_quant.arbforge verify` | 0 |
 | Dashboard (decimal/American toggle) | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
 

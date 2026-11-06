@@ -5,6 +5,8 @@
 - `close`: record closing lines for bets whose event has kicked off.
 - `settle`: settle bets that have a final score (run the fetcher's `scores` first).
 - `summary`: paper P&L, ROI, drawdown, CLV, and model-gate status.
+- `report`: write a dated markdown report (ledger, attribution, gates,
+  credits, today's flags, CLV drift alert) to `data/reports/`.
 - `verify`: replay every staked paper bet through a NautilusTrader backtest
   (backtest-only, ADR-0016) and check its fills and P&L against the ledger.
 
@@ -51,7 +53,9 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge", description=__doc__)
-    parser.add_argument("command", choices=["scan", "close", "settle", "summary", "verify"])
+    parser.add_argument(
+        "command", choices=["scan", "close", "settle", "summary", "verify", "report"]
+    )
     args = parser.parse_args(argv)
     settings = load_settings().arbforge
     conn = connect(settings.db_path)
@@ -89,6 +93,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"closing lines captured={report.captured} missing={report.missing}")
         elif args.command == "settle":
             print(f"settled={settle_bets(conn, now=now)}")
+        elif args.command == "report":
+            from soccer_quant.arbforge.report import clv_drift, write_report
+
+            path = write_report(
+                conn, settings, now=now, out_dir=settings.db_path.parent / "reports"
+            )
+            drift = clv_drift(conn)
+            print(f"wrote {path}\nclv drift: {drift.message}")
+            return 2 if drift.alert else 0
         elif args.command == "verify":
             from soccer_quant.integrations.nautilus.betting import load_ledger_bets, replay
 

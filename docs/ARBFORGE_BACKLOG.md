@@ -18,8 +18,8 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 9 | Dashboard: reliability chart and CLV distribution | done |
 | 10 | Strategy attribution in summary/dashboard (by kind, consensus source, steam/stale) | done |
 | 11 | Exchange commission support (effective odds for exchange books in arb + EV) | done |
-| 12 | `arbforge report`: dated markdown daily report (ledger, CLV, gates, credits) | todo |
-| 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | todo |
+| 12 | `arbforge report`: dated markdown daily report (ledger, CLV, gates, credits) | done |
+| 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | done |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -33,3 +33,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:43 UTC: #9 dashboard reliability (ledger fair prob vs win rate, sized by n) + CLV histogram (beat-close share). Added backlog #10-#13.
 - 16:44 UTC: #10 attribution by kind / consensus source / steam tag in `arbforge summary` and a dashboard table.
 - 16:46 UTC: #11 exchange commission: bettable exchange prices converted to net-of-commission odds before arb/EV; closing lines on the same basis.
+- 16:47 UTC: #12+#13 `arbforge report` -> data/reports/YYYY-MM-DD.md with warnings (small sample, missing closes, no trusted strategy, CLV drift ALERT; exit code 2 on alert).
