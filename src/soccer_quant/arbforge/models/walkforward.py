@@ -375,7 +375,13 @@ def market_probs(
     return (h, d, a)
 
 
-def default_predictors(matches: Sequence[HistoricalMatch], names: Sequence[str]) -> list[Predictor]:
+def default_predictors(
+    matches: Sequence[HistoricalMatch],
+    names: Sequence[str],
+    extra: Mapping[str, Callable[[], Predictor]] | None = None,
+) -> list[Predictor]:
+    """Instantiate predictors by name. `extra` adds third-party factories,
+    for example `integrations.sportsbet.predictor_factories`."""
     ordered = sorted(matches, key=lambda m: (m.kickoff, m.match_id))
     factories: dict[str, Callable[[], Predictor]] = {
         "constant": ConstantBaseline,
@@ -384,6 +390,7 @@ def default_predictors(matches: Sequence[HistoricalMatch], names: Sequence[str])
         "poisson": PoissonModel,
         "dixon_coles": DixonColesModel,
         "lightgbm": lambda: LightGBMModel(ordered),
+        **(extra or {}),
     }
     unknown = set(names) - set(factories)
     if unknown:

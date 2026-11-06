@@ -34,6 +34,7 @@ from soccer_quant.arbforge.models.walkforward import (
     default_predictors,
     run_walk_forward,
 )
+from soccer_quant.integrations import sportsbet
 
 CONSENSUS_EV = "consensus_ev"
 """Gate name for the live scanner's method, matching `arbforge.__main__.EV_METHOD_NAME`."""
@@ -63,9 +64,12 @@ def run_backtest(
     on_block: Callable[[int, int], None] | None = None,
 ) -> BacktestReport:
     names = list(dict.fromkeys([*BASELINES, *models]))
+    extra = None
+    if any(n.startswith(sportsbet.PREFIX) for n in names):
+        extra = sportsbet.predictor_factories(matches)
     wf = run_walk_forward(
         matches,
-        default_predictors(matches, names),
+        default_predictors(matches, names, extra),
         min_train_seasons=min_train_seasons,
         on_block=on_block,
     )

@@ -54,23 +54,23 @@ def render(report: BacktestReport) -> str:
         lines.append("*** SYNTHETIC DATA: results say nothing about real markets ***")
     lines.append(f"test folds={wf.folds} rows={len(wf.rows)} excluded(no price)={wf.excluded_rows}")
     lines.append("")
-    lines.append(f"{'model':<12} {'logloss':>8} {'brier':>7} {'rps':>7} {'acc':>6} {'ece':>7}")
+    lines.append(f"{'model':<26} {'logloss':>8} {'brier':>7} {'rps':>7} {'acc':>6} {'ece':>7}")
     for name, r in report.model_reports.items():
         m = r.pooled
         lines.append(
-            f"{name:<12} {m.log_loss:>8.4f} {m.brier:>7.4f} {m.rps:>7.4f} "
+            f"{name:<26} {m.log_loss:>8.4f} {m.brier:>7.4f} {m.rps:>7.4f} "
             f"{m.accuracy:>6.3f} {m.ece:>7.4f}"
         )
     lines.append("")
     lines.append(
-        f"{'strategy':<14} {'bets':>5} {'0-stake':>7} {'staked':>9} {'pnl':>9} {'roi':>8} "
+        f"{'strategy':<26} {'bets':>5} {'0-stake':>7} {'staked':>9} {'pnl':>9} {'roi':>8} "
         f"{'roi 90%CI':>19} {'maxDD':>7} {'avgCLV':>8} {'beat':>6}"
     )
     for s in [*report.strategies.values(), report.baseline]:
         ci = s.roi_interval()
         ci_s = f"[{ci[0]:+.1%},{ci[1]:+.1%}]" if ci else "n/a"
         lines.append(
-            f"{s.name:<14} {s.n_bets:>5} {s.flagged_zero_stake:>7} {s.total_staked!s:>9} "
+            f"{s.name:<26} {s.n_bets:>5} {s.flagged_zero_stake:>7} {s.total_staked!s:>9} "
             f"{s.pnl!s:>9} {_f(s.roi, True):>8} {ci_s:>19} {_f(s.max_drawdown, True):>7} "
             f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
             + ("  RUINED" if s.ruined else "")
@@ -89,7 +89,7 @@ def render(report: BacktestReport) -> str:
         extra = f" failed={failed}" if failed else ""
         if report.synthetic:
             extra += " (synthetic data: never trusted)"
-        lines.append(f"  {name:<14} {verdict}{extra}")
+        lines.append(f"  {name:<26} {verdict}{extra}")
     return "\n".join(lines)
 
 
