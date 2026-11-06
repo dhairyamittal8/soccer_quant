@@ -20,6 +20,15 @@ and production-quality engineering throughout. See:
   developer documentation for the xG feature pipeline (M7): data flow,
   point-in-time correctness, the feature catalog, and how to extend it.
 
+## ArbForge (paper-trading arb / +EV research)
+
+`src/soccer_quant/arbforge/` is a paper-only system on top of this
+platform: The Odds API feed, arbitrage and +EV scanning, 0.25-Kelly sizing
+capped at 5%, an append-only paper ledger with closing-line value, a
+walk-forward backtest with a strict trust gate, and a local dashboard. It
+never places bets. See [`docs/ARBFORGE.md`](docs/ARBFORGE.md) and
+[`CLAUDE.md`](CLAUDE.md).
+
 ## Status
 
 Milestones 1 through 13 are complete: project scaffolding and canonical

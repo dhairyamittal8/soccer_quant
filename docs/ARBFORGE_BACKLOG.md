@@ -28,7 +28,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 19 | BTTS market: scanner outcomes Yes/No + scoreline-model P(BTTS) in walk-forward/replay (when data has it) | done (live only) |
 | 20 | `arbforge export`: CSV export of ledger (+ closing, settlement) for analysis | done |
 | 21 | Backtest prediction cache keyed by data hash (fast reruns) | done |
-| 22 | Docs overhaul: ARBFORGE.md feature map + README section | todo |
+| 22 | Docs overhaul: ARBFORGE.md feature map + README section | done |
 | 23 | Odds API response contract (pydantic) + sanitized fixture recorder for when the host is reachable | done |
 
 ## Log
@@ -52,3 +52,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 17:07 UTC: #19 BTTS in scanner (arbs/EV/steam) + settlement; enable via SOCCER_QUANT_ARBFORGE__MARKETS. No backtest: football-data CSVs carry no BTTS odds.
 - 17:09 UTC: #21 JSON walk-forward cache (data/cache) keyed by data + names + folds + model source code; --no-cache; off for synthetic.
 - 17:10 UTC: #23 fetcher/contract (strict v4 schema for drift detection) + `fetcher record` (saves real responses as fixtures, refuses if the key appears).
+- 17:10 UTC: #22 ARBFORGE.md rewritten (gate, feature map, loop, config, limits) + README section.
