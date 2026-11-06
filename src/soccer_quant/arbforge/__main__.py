@@ -1,0 +1,107 @@
+"""CLI: `python -m soccer_quant.arbforge {scan,close,settle,summary}`. Paper only.
+
+- `scan`: find arbs and +EV bets in the stored odds and log every flag to
+  the paper ledger. Nothing is ever placed anywhere.
+- `close`: record closing lines for bets whose event has kicked off.
+- `settle`: settle bets that have a final score (run the fetcher's `scores` first).
+- `summary`: paper P&L, ROI, drawdown, CLV, and model-gate status.
+
+Fetching odds is separate: `python -m soccer_quant.arbforge.fetcher odds`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sqlite3
+from collections.abc import Sequence
+
+from soccer_quant.arbforge.db import connect, utc_now
+from soccer_quant.arbforge.paper import (
+    capture_closing_lines,
+    log_scan,
+    settle_bets,
+    summarize,
+)
+from soccer_quant.arbforge.scanner import scan
+from soccer_quant.config.settings import load_settings
+
+EV_METHOD_NAME = "consensus_ev"
+"""The gate name under which the +EV-vs-consensus method's backtest result is
+recorded. Until a passing row exists, EV flags are logged as untrusted."""
+
+
+def gate_passed(conn: sqlite3.Connection, model_name: str) -> bool:
+    """Whether the most recent backtest gate result for `model_name` passed."""
+    row = conn.execute(
+        """SELECT passed FROM model_gate_results WHERE model_name = ?
+           ORDER BY evaluated_at DESC, gate_id DESC LIMIT 1""",
+        (model_name,),
+    ).fetchone()
+    return bool(row and row["passed"])
+
+
+def _fmt(value: float | None, pct: bool = True) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value:.2%}" if pct else f"{value:.4f}"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="arbforge", description=__doc__)
+    parser.add_argument("command", choices=["scan", "close", "settle", "summary"])
+    args = parser.parse_args(argv)
+    settings = load_settings().arbforge
+    conn = connect(settings.db_path)
+    now = utc_now()
+    try:
+        if args.command == "scan":
+            trusted = gate_passed(conn, EV_METHOD_NAME)
+            result = scan(conn, settings, now=now)
+            logged = log_scan(conn, result, ev_trusted=trusted)
+            print(f"books={result.books} markets={result.markets}")
+            for arb in result.arbs:
+                legs = ", ".join(
+                    f"{leg.outcome}@{leg.bookmaker} {leg.price_book.price_of(leg.outcome)} "
+                    f"stake={stake}"
+                    for leg, stake in zip(arb.legs, arb.sizing.stakes, strict=True)
+                )
+                print(
+                    f"ARB  {arb.event.home_team} v {arb.event.away_team} {arb.market}"
+                    f"{(' ' + arb.point) if arb.point else ''} margin={arb.margin:.2%} "
+                    f"[{arb.sizing.reason}] {legs}"
+                )
+            for bet in result.ev_bets:
+                print(
+                    f"EV   {bet.event.home_team} v {bet.event.away_team} {bet.market}"
+                    f"{(' ' + bet.point) if bet.point else ''} {bet.outcome}@{bet.bookmaker} "
+                    f"{bet.price} ev={bet.expected_value:.2%} fair={bet.fair_probability:.3f} "
+                    f"({bet.consensus_source}) stake={bet.sizing.stake} [{bet.sizing.reason}]"
+                )
+            print(
+                f"logged new={logged.new_bets} duplicates={logged.duplicates} "
+                f"ev_trusted={trusted}{'' if trusted else ' (EV method has not passed its gate)'}"
+            )
+        elif args.command == "close":
+            report = capture_closing_lines(conn, settings, now=now)
+            print(f"closing lines captured={report.captured} missing={report.missing}")
+        elif args.command == "settle":
+            print(f"settled={settle_bets(conn, now=now)}")
+        else:
+            s = summarize(conn, starting_bankroll=settings.bankroll)
+            gate = "PASSED" if gate_passed(conn, EV_METHOD_NAME) else "NOT PASSED"
+            print(
+                f"flagged={s.flagged} staked={s.staked_bets} settled={s.settled_staked} "
+                f"open={s.open_staked}\n"
+                f"staked_total={s.total_staked} pnl={s.pnl} roi={_fmt(s.roi)} "
+                f"bankroll={s.bankroll} max_drawdown={_fmt(s.max_drawdown)}\n"
+                f"clv n={s.clv_count} avg={_fmt(s.avg_clv)} beat_close={_fmt(s.clv_beat_rate)} "
+                f"missing_close={s.missing_closing}\n"
+                f"gate {EV_METHOD_NAME}: {gate}"
+            )
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
