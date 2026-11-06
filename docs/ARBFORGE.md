@@ -7,7 +7,7 @@ places bets. The hard rules are in [`CLAUDE.md`](../CLAUDE.md).
 ## One-time setup
 
 ```bash
-make install
+make install                  # includes the optional sports-betting extra
 cp .env.example .env          # then set SOCCER_QUANT_ARBFORGE__ODDS_API_KEY
 ```
 
@@ -39,10 +39,21 @@ results can never be recorded or trusted.
 | Pull final scores | `... arbforge.fetcher scores` | ~2 per league |
 | Settle | `... arbforge settle` | 0 |
 | Summary | `... arbforge summary` | 0 |
-| Dashboard | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
+| Cross-check the ledger in NautilusTrader | `uv run python -m soccer_quant.arbforge verify` | 0 |
+| Dashboard (decimal/American toggle) | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
 
 The free Odds API tier is about 500 credits a month, so schedule sweeps
 sparingly. The fetcher hard-stops below `min_credits_reserve` (50).
+
+## Third-party integrations (ADR-0016)
+
+| Library | How it's used | What is banned |
+|---|---|---|
+| sports-betting (optional extra) | `--models sportsbet_odds_comparison,sportsbet_classifier` in the backtest. Its bettors run through ArbForge's walk-forward and trust gate on ArbForge's as-of features. | `sportsbet.execution` / `.mcp` / `.cli` (real sportsbook automation). Its `[execution]` extra. Loading pickles. |
+| NautilusTrader | `arbforge verify`: every staked paper bet is replayed as a BACK order through `BacktestEngine` on a synthetic BETTING venue, and fills and P&L must match the ledger. | `nautilus_trader.adapters` (Betfair etc.), `nautilus_trader.live`. |
+| WagerBrain | Not installed. Its correct odds math is ported to `arbforge/oddsmath.py` (American/fractional odds, commission margin). | Importing it. Its Kelly is sign-flipped. |
+
+`make lint` enforces all of this via `scripts/check_third_party_boundaries.py`.
 
 ## Known limits
 
@@ -52,6 +63,8 @@ sparingly. The fetcher hard-stops below `min_credits_reserve` (50).
 - The Odds API fixtures in `tests/fixtures/arbforge/odds_api/` were
   hand-built in the v4 shape (the sandbox couldn't reach the API). Verify
   them against a real response once a key is set.
+- Nautilus doesn't settle sports outcomes in a backtest. `verify` applies the
+  ledger's recorded results to Nautilus's fills.
 - On a $100 bankroll with a $1 minimum bet, many small edges and arbs size
   to $0 or die after rounding. They are still logged (stake 0) so their CLV
   is measured.

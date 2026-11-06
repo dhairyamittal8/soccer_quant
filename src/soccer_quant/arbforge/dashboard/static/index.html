@@ -43,11 +43,15 @@
   .empty { color: var(--muted); font-style: italic; padding: 8px 0; }
   svg text { font: 12px var(--mono); fill: var(--muted); }
   footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
+  .titlebar { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #oddsfmt { font: 12px var(--mono); color: var(--ink); background: transparent;
+             border: 1px solid var(--rule); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
 </style>
 </head>
 <body>
 <main>
-  <h1>ArbForge paper desk</h1>
+  <div class="titlebar"><h1>ArbForge paper desk</h1>
+    <button type="button" id="oddsfmt" aria-pressed="false" title="Switch odds format">Odds: decimal</button></div>
   <div class="sub" id="meta">Loading…</div>
   <div class="banner">Paper trading only. Nothing here places a bet or touches a sportsbook account.
     <span id="trust"></span></div>
@@ -78,6 +82,10 @@ const $ = (id) => document.getElementById(id);
 const pct = (v, d = 1) => v === null || v === undefined ? "n/a" : (v * 100).toFixed(d) + "%";
 const money = (v) => v === null || v === undefined ? "n/a"
   : (Number(v) < 0 ? "\u2212$" : "$") + Math.abs(Number(v)).toFixed(2);
+let american = false;
+try { american = localStorage.getItem("arbforge-odds") === "american"; } catch (e) { /* storage unavailable */ }
+const odds = (r) => american ? r.american : r.price.toFixed(2);
+let lastState = null;
 const when = (iso) => iso ? new Date(iso).toLocaleString([], {dateStyle: "short", timeStyle: "short"}) : "n/a";
 
 function el(tag, attrs = {}, ...children) {
@@ -134,7 +142,15 @@ function equityChart(curve, start) {
   host.append(svg);
 }
 
+function syncToggle() {
+  const b = $("oddsfmt");
+  b.textContent = "Odds: " + (american ? "American" : "decimal");
+  b.setAttribute("aria-pressed", String(american));
+}
+
 function render(s) {
+  lastState = s;
+  syncToggle();
   $("meta").textContent = `Updated ${when(s.generated_at)} · last odds fetch ${when(s.feed.last_fetch_at)}` +
     ` · API credits left ${s.feed.credits_remaining ?? "n/a"} · ${s.feed.markets} live markets from ${s.feed.books} books`;
   $("trust").textContent = s.ev_trusted
@@ -161,7 +177,7 @@ function render(s) {
     {label: "Kickoff", get: r => when(r.kickoff)},
     {label: "Market", get: r => r.market},
     {label: "Margin", num: true, get: r => pct(r.margin, 2)},
-    {label: "Legs (book @ price → stake)", get: r => r.legs.map(l => `${l.outcome}: ${l.book} @ ${l.price.toFixed(2)} → ${money(l.stake)}`).join(" · ")},
+    {label: "Legs (book @ price → stake)", get: r => r.legs.map(l => `${l.outcome}: ${l.book} @ ${odds(l)} → ${money(l.stake)}`).join(" · ")},
     {label: "Guaranteed", num: true, get: r => r.alive ? money(r.profit) : "-"},
     {label: "Status", get: r => r.alive ? tag("alive", "ok") : tag(r.reason, "bad")},
   ], s.arbs, "No arbs in the current odds."));
@@ -171,7 +187,7 @@ function render(s) {
     {label: "Kickoff", get: r => when(r.kickoff)},
     {label: "Market", get: r => r.market},
     {label: "Pick", get: r => `${r.outcome} @ ${r.book}`},
-    {label: "Price", num: true, get: r => r.price.toFixed(2)},
+    {label: "Price", num: true, get: r => odds(r)},
     {label: "Fair p", num: true, get: r => r.fair_probability.toFixed(3)},
     {label: "EV", num: true, get: r => pct(r.ev, 1), tone: r => tone(r.ev)},
     {label: "Stake", num: true, get: r => r.stake > 0 ? money(r.stake) : "-"},
@@ -198,7 +214,7 @@ function render(s) {
     {label: "Type", get: r => r.kind},
     {label: "Match", get: r => r.match},
     {label: "Pick", get: r => `${r.market} ${r.selection} @ ${r.book}`},
-    {label: "Price", num: true, get: r => r.price.toFixed(2)},
+    {label: "Price", num: true, get: r => odds(r)},
     {label: "Stake", num: true, get: r => money(r.stake)},
     {label: "Close", num: true, get: r => r.closing_price ? r.closing_price.toFixed(2) : "-"},
     {label: "CLV", num: true, get: r => r.closing_price ? pct(r.price / r.closing_price - 1) : "-",
@@ -218,6 +234,11 @@ async function refresh() {
     $("meta").textContent = "Could not load state: " + e.message;
   }
 }
+$("oddsfmt").addEventListener("click", () => {
+  american = !american;
+  try { localStorage.setItem("arbforge-odds", american ? "american" : "decimal"); } catch (e) { /* ignore */ }
+  if (lastState) render(lastState); else syncToggle();
+});
 refresh();
 setInterval(refresh, 60000);
 </script>

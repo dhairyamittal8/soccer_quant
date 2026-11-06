@@ -62,6 +62,10 @@ class TestState:
         assert state["arbs"]
         assert state["ev_bets"]
         assert all(leg["stake"] <= 5.0 for a in state["arbs"] for leg in a["legs"])
+        ev0 = state["ev_bets"][0]
+        assert ev0["american"].startswith(("+", "-"))
+        assert all(leg["american"] for a in state["arbs"] for leg in a["legs"])
+        assert state["recent_bets"][0]["american"]
         assert state["ledger"]["flagged"] == before
         assert state["ledger"]["equity_curve"] == [["start", 100.0]]
         (gate,) = state["gates"]

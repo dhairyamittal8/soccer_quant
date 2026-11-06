@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.oddsmath import format_american
 from soccer_quant.arbforge.paper import summarize
 from soccer_quant.arbforge.scanner import scan
 
@@ -103,6 +104,7 @@ def build_state(
                         "outcome": leg.outcome,
                         "book": leg.bookmaker,
                         "price": float(leg.price_book.price_of(leg.outcome)),
+                        "american": format_american(leg.price_book.price_of(leg.outcome)),
                         "stake": float(stake),
                     }
                     for leg, stake in zip(a.legs, a.sizing.stakes, strict=True)
@@ -118,6 +120,7 @@ def build_state(
                 "outcome": b.outcome,
                 "book": b.bookmaker,
                 "price": float(b.price),
+                "american": format_american(b.price),
                 "fair_probability": b.fair_probability,
                 "ev": b.expected_value,
                 "source": b.consensus_source,
@@ -151,6 +154,7 @@ def build_state(
                 "selection": r["outcome"],
                 "book": r["bookmaker"],
                 "price": float(r["price"]),
+                "american": format_american(Decimal(r["price"])),
                 "stake": float(r["stake"]),
                 "ev": r["expected_value"],
                 "source": r["probability_source"],
