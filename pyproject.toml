@@ -71,6 +71,9 @@ packages = ["src/soccer_quant"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# Vendored third-party Agent Skills (.claude/skills/, each with its upstream
+# LICENSE) are kept byte-for-byte as audited, not reformatted to house style.
+extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = [
@@ -117,6 +120,7 @@ known-first-party = ["soccer_quant"]
 [tool.black]
 line-length = 100
 target-version = ["py312"]
+extend-exclude = "^/\\.claude/"
 
 # ---------------------------------------------------------------------------
 # MyPy: strict mode is the whole point — "fully typed Python" is a project
