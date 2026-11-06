@@ -131,6 +131,7 @@ def render(
             f"{_f(s.roi_with_slippage(0.02), True):>10} {_f(s.max_drawdown, True):>7} "
             f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
             + ("  RUINED" if s.ruined else "")
+            + (f"  halted={s.halted_flags}" if s.halted_flags else "")
         )
     shop = {k: v for k, v in report.line_shopping.items() if v is not None}
     if shop:

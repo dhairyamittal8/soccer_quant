@@ -32,7 +32,7 @@ under the *market-true* assumption (the Pinnacle close as the truth).
 | Odds feed | `arbforge/fetcher` | The Odds API v4 (free `events`, odds, scores); credit tracking with a hard reserve stop; credit-aware planner (closing sweeps first); cron-safe `due`; strict response contract + fixture recorder |
 | Store | `arbforge/db.py` | SQLite; the paper ledger is append-only, enforced by triggers |
 | Scanner | `arbforge/scanner` | Fresh, complete books only (1X2 incl. Draw, O/U, BTTS); cross-book arbs after vig, re-checked after stake rounding; +EV vs Shin-devigged Pinnacle (or a leave-one-out median); sharp-move / stale-line tagging; exchange commission → effective odds; palpable-error / implausible-EV guard; per-fixture exposure cap |
-| Sizing | `arbforge/sizing` | 0.25 Kelly (`risk.staking`), 5% cap, step rounding, min bet; arb leg sizing; fixture cap |
+| Sizing | `arbforge/sizing` | 0.25 Kelly (`risk.staking`), 5% cap, step rounding, min bet; arb leg sizing; fixture cap; drawdown circuit breaker (+EV staked 0 while >30% below peak, 14-day cooldown; same rule in the backtest) |
 | Paper ledger | `arbforge/paper` | Logs every flag (stake 0 if unstaked or suspect); closing lines (net of commission); settlement (h2h, totals incl. pushes, BTTS); summary, attribution, CSV export |
 | Models | `arbforge/models` | Elo (self-updating, and nested-tuned `elo_tuned`), Poisson, Dixon-Coles, LightGBM (repo models), market-anchored `blend_<model>`, Platt `calibrated_<model>`, O/U 2.5 totals; season walk-forward with weekly blocks and leakage assertions; JSON prediction cache |
 | Backtest | `arbforge/backtest` | Chronological replay with live sizing; CLV; bootstrap ROI CI; slippage stress; risk of ruin; book softness; historical arbs; trust gate |
@@ -110,7 +110,7 @@ on closing lines first.
 
 Key settings: `BANKROLL` (100), `KELLY_FRACTION` (0.25), `MAX_BET_FRACTION`
 (0.05), `MAX_FIXTURE_FRACTION` (0.10), `ARB_MAX_FRACTION` (0.10), `MIN_BET` (1.00),
-`STAKE_STEP` (0.50), `MIN_EV` (0.02), `MIN_ARB_MARGIN` (0.005),
+`STAKE_STEP` (0.50), `MIN_EV` (0.02), `MIN_ARB_MARGIN` (0.005), `DRAWDOWN_HALT_FRACTION` (0.30) and `DRAWDOWN_HALT_DAYS` (14): circuit breaker,
 `MAX_PLAUSIBLE_EV` (0.25), `PALPABLE_DEVIATION` (0.30), `MARKETS`
 (`["h2h","totals"]`, add `"btts"`), `BETTABLE_BOOKS` / `SHARP_BOOKS`,
 `COMMISSIONS`, `MAX_QUOTE_AGE_MINUTES` (30), `MIN_CREDITS_RESERVE` (50),

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.db import from_iso
 from soccer_quant.arbforge.scanner.arbs import ArbLeg, ArbOpportunity, find_arbs
 from soccer_quant.arbforge.scanner.books import (
     EventInfo,
@@ -27,6 +28,7 @@ from soccer_quant.arbforge.scanner.ev import (
 )
 from soccer_quant.arbforge.scanner.movement import SharpMove, SteamTag, sharp_moves, tag_ev_bets
 from soccer_quant.arbforge.sizing import apply_fixture_cap, floor_to_step
+from soccer_quant.arbforge.sizing.breaker import CircuitBreaker
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,12 +40,15 @@ class ScanResult:
     ev_bets: tuple[EvOpportunity, ...]
     steam: Mapping[int, SteamTag] = field(default_factory=dict)
     """Index into `ev_bets` -> sharp-move context (stale soft line or not)."""
+    halt: str | None = None
+    """Why +EV staking is halted (drawdown circuit breaker), or None."""
 
 
 def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime) -> ScanResult:
     """Sizing uses the live paper bankroll (start + settled P&L), so the 5%
     per-bet cap and the fixture cap stay correct after wins and drawdowns."""
-    live = current_bankroll(conn, settings.bankroll)
+    start = settings.bankroll
+    live = current_bankroll(conn, start)
     settings = settings.model_copy(update={"bankroll": max(live, Decimal("0.01"))})
     books = load_books(
         conn,
@@ -52,6 +57,16 @@ def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime)
         commissions=settings.commissions,
     )
     ev_bets = _cap_fixture_exposure(conn, find_ev_bets(books, settings), settings)
+    halt = drawdown_halt(conn, settings, start=start, now=now)
+    if halt:
+        ev_bets = [
+            (
+                replace(b, sizing=replace(b.sizing, stake=Decimal(0), reason=halt))
+                if b.sizing.stake > 0
+                else b
+            )
+            for b in ev_bets
+        ]
     moves = sharp_moves(conn, now=now, sharp_books=settings.sharp_books)
     return ScanResult(
         scanned_at=now,
@@ -60,6 +75,7 @@ def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime)
         arbs=tuple(find_arbs(books, settings)),
         ev_bets=tuple(ev_bets),
         steam=tag_ev_bets(conn, ev_bets, moves, now=now),
+        halt=halt,
     )
 
 
@@ -156,6 +172,27 @@ def current_bankroll(conn: sqlite3.Connection, start: Decimal) -> Decimal:
     return start + sum((Decimal(r["pnl"]) for r in row), Decimal(0))
 
 
+def breaker_state(
+    conn: sqlite3.Connection, settings: ArbForgeSettings, start: Decimal
+) -> CircuitBreaker:
+    """Replay settled P&L (corrections applied) through the circuit breaker."""
+    breaker = CircuitBreaker.from_settings(settings, start)
+    running = start
+    for r in conn.execute(
+        "SELECT pnl, settled_at FROM effective_settlements ORDER BY settled_at, bet_id"
+    ).fetchall():
+        running += Decimal(r["pnl"])
+        breaker.update(from_iso(r["settled_at"]), running)
+    return breaker
+
+
+def drawdown_halt(
+    conn: sqlite3.Connection, settings: ArbForgeSettings, *, start: Decimal, now: datetime
+) -> str | None:
+    """The halt reason at `now`, or None."""
+    return breaker_state(conn, settings, start).reason(now)
+
+
 __all__ = [
     "ArbLeg",
     "ArbOpportunity",
@@ -167,6 +204,7 @@ __all__ = [
     "SharpMove",
     "SteamTag",
     "current_bankroll",
+    "drawdown_halt",
     "expected_outcomes",
     "find_arbs",
     "find_ev_bets",
@@ -174,6 +212,7 @@ __all__ = [
     "load_books",
     "median_consensus",
     "open_exposure",
+    "peak_bankroll",
     "scan",
     "sharp_consensus",
     "sharp_moves",

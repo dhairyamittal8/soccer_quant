@@ -552,3 +552,19 @@ class TestSeasonSegments:
         seasons = {str(r.match.season) for r in report.walk_forward.rows}
         assert any(f"{s} n=" in elo or f"{s}* n=" in elo for s in seasons)
         assert "losing " in elo
+
+
+class TestReplayCircuitBreaker:
+    def test_losing_strategy_halts_then_resumes(self) -> None:
+        # Always backs the away side at 3.0 and always loses: draws down fast.
+        ms = [hm(i, 2, 0) for i in range(120)]
+        r = replay_strategy("loser", ms, lambda _: (0.20, 0.25, 0.55), S)
+        assert r.halted_flags > 0
+        staked_days = [b.kickoff for b in r.bets]
+        # Bets stop during the halt and resume after the 14-day cooldown.
+        from itertools import pairwise
+
+        gaps = [b - a for a, b in pairwise(staked_days)]
+        assert max(gaps) >= timedelta(days=S.drawdown_halt_days)
+        # It still loses after each cooldown (by design), but no halted day bets.
+        assert r.flagged_zero_stake >= r.halted_flags

@@ -140,6 +140,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = scan(conn, settings, now=now)
             logged = log_scan(conn, result, ev_trusted=trusted)
             print(f"books={result.books} markets={result.markets}")
+            if result.halt:
+                print(f"HALT: {result.halt}; +EV flags are logged with stake 0")
             for arb in result.arbs:
                 legs = ", ".join(
                     f"{leg.outcome}@{leg.bookmaker} {leg.price_book.price_of(leg.outcome)} "

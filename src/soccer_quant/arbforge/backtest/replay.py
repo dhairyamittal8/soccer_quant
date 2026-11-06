@@ -32,6 +32,7 @@ from soccer_quant.arbforge.models.history import SOFT_BOOKS, HistoricalMatch
 from soccer_quant.arbforge.models.walkforward import Probs, market_probs
 from soccer_quant.arbforge.scanner.ev import shin_devig
 from soccer_quant.arbforge.sizing import floor_to_step, size_arb, size_ev_bet
+from soccer_quant.arbforge.sizing.breaker import CircuitBreaker
 from soccer_quant.pricing.expected_value import ExpectedValue
 from soccer_quant.risk.metrics import maximum_drawdown
 
@@ -91,7 +92,10 @@ class StrategyResult:
     starting_bankroll: Decimal
     bets: list[BetRecord] = field(default_factory=list)
     flagged_zero_stake: int = 0
-    """Matches whose best EV cleared the threshold but sized to $0 (below min bet)."""
+    """Matches whose best EV cleared the threshold but sized to $0 (below min
+    bet, no room, or halted)."""
+    halted_flags: int = 0
+    """Of those, flags zeroed by the drawdown circuit breaker."""
     ruined: bool = False
 
     @property
@@ -337,12 +341,16 @@ def replay_strategy(
     ever sized on the result of a match still in play."""
     result = StrategyResult(name=name, starting_bankroll=settings.bankroll)
     bankroll = settings.bankroll
+    breaker = CircuitBreaker.from_settings(settings, bankroll)
     ordered = sorted(matches, key=lambda m: (m.kickoff, m.match_id))
     for window in concurrency_windows(ordered, lambda m: m.kickoff):
         if bankroll < settings.min_bet:
             result.ruined = True
             break
         start, open_stake, pending = bankroll, Decimal(0), []
+        # Same circuit breaker as the live scanner, fed the window-start bankroll.
+        breaker.update(window[0].kickoff, bankroll)
+        halted = breaker.reason(window[0].kickoff) is not None
         for match in window:
             probs = probabilities(match)
             best = best_soft_prices(match)
@@ -367,6 +375,9 @@ def replay_strategy(
             stake = _within_room(
                 size_ev_bet(evaluation, settings, bankroll=start).stake, start, open_stake, settings
             )
+            if halted:
+                result.halted_flags += 1
+                stake = Decimal(0)
             if stake <= 0:
                 result.flagged_zero_stake += 1
                 continue

@@ -113,6 +113,11 @@ def build_report(
         warnings.append(f"{s.missing_closing} settled bets have no closing line (CLV unknown).")
     if drift.alert:
         warnings.append(drift.message)
+    from soccer_quant.arbforge.scanner import drawdown_halt
+
+    halt = drawdown_halt(conn, settings, start=settings.bankroll, now=now)
+    if halt:
+        warnings.append(f"Circuit breaker on ({halt}): new +EV flags are staked at 0.")
     if not any(r["passed"] for r in gates):
         warnings.append("No strategy has passed the trust gate: every flag is untrusted.")
 

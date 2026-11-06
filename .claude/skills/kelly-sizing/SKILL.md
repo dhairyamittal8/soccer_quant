@@ -55,3 +55,11 @@ cap reduces to $5.00.
 3. stake == 0 or stake ≥ `min_bet`.
 4. Non-positive EV gives a stake of 0.
 5. Arb legs that survive rounding have worst-case profit > 0.
+
+## Drawdown circuit breaker
+
+While the paper bankroll is more than `drawdown_halt_fraction` (0.30) below
+its running peak, +EV flags are logged with stake 0 (reason `drawdown halt`).
+After `drawdown_halt_days` (14) the peak resets to the current bankroll and
+staking resumes. Arbs are unaffected. The backtest replay applies the same
+rule (`sizing/breaker.py`), so live and backtest sizing agree.

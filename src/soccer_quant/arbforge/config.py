@@ -80,6 +80,14 @@ class ArbForgeSettings(BaseModel):
     the bankroll at risk all at once."""
     arb_max_fraction: float = Field(default=0.10, gt=0.0, le=1.0)
     """Cap on the total outlay across all legs of one arb."""
+    drawdown_halt_fraction: float = Field(default=0.30, gt=0.0, le=1.0)
+    """Circuit breaker: while the paper bankroll is more than this fraction
+    below its peak (start + settled P&L, running max), new +EV flags are
+    still logged but staked at 0, so their CLV keeps being measured without
+    compounding a losing streak. Hedged arbs are unaffected. See
+    `sizing.breaker`."""
+    drawdown_halt_days: int = Field(default=14, ge=1)
+    """How long a halt lasts before the peak resets and staking resumes."""
     min_bet: Decimal = Field(default=Decimal("1.00"), gt=Decimal("0"))
     stake_step: Decimal = Field(default=Decimal("0.50"), gt=Decimal("0"))
 
