@@ -1,0 +1,57 @@
+# ArbForge runbook (paper trading only)
+
+ArbForge finds soccer arbitrage and +EV prices, sizes them for a notional
+$100 bankroll, and logs every flag to an append-only paper ledger. It never
+places bets. The hard rules are in [`CLAUDE.md`](../CLAUDE.md).
+
+## One-time setup
+
+```bash
+make install
+cp .env.example .env          # then set SOCCER_QUANT_ARBFORGE__ODDS_API_KEY
+```
+
+## Prove the edge first (backtest + gate)
+
+1. Download football-data.co.uk season CSVs, at least 3 seasons per league.
+   For example `https://www.football-data.co.uk/mmz4281/2324/E0.csv`
+   (E0 = EPL, SP1, D1, I1, F1), saved under `data/football_data/`.
+2. Run the walk-forward backtest and record the gate results:
+
+```bash
+uv run python -m soccer_quant.arbforge.backtest --csv data/football_data/ --record
+```
+
+To be trusted, a strategy must beat the constant baseline's log loss (pooled
+and on most folds), make at least 100 bets, have mean CLV > 0 against the
+Pinnacle no-vig close, and beat the naive `favourite_flat` ROI. `--synthetic`
+runs the same pipeline on generated data, for smoke testing only. Synthetic
+results can never be recorded or trusted.
+
+## Daily paper loop
+
+| Step | Command | Credits |
+|---|---|---|
+| Estimate cost | `uv run python -m soccer_quant.arbforge.fetcher cost` | 0 |
+| Pull odds (a few times a day, plus once ~5 min before kickoffs) | `... arbforge.fetcher odds` | ~12 per sweep |
+| Scan and log flags | `uv run python -m soccer_quant.arbforge scan` | 0 |
+| Record closing lines (after kickoff) | `... arbforge close` | 0 |
+| Pull final scores | `... arbforge.fetcher scores` | ~2 per league |
+| Settle | `... arbforge settle` | 0 |
+| Summary | `... arbforge summary` | 0 |
+| Dashboard | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
+
+The free Odds API tier is about 500 credits a month, so schedule sweeps
+sparingly. The fetcher hard-stops below `min_credits_reserve` (50).
+
+## Known limits
+
+- US books plus Pinnacle as the reference. A sharp consensus from US books
+  alone is weak, so when Pinnacle doesn't quote a market, the fallback is a
+  leave-one-out median and is labelled as such.
+- The Odds API fixtures in `tests/fixtures/arbforge/odds_api/` were
+  hand-built in the v4 shape (the sandbox couldn't reach the API). Verify
+  them against a real response once a key is set.
+- On a $100 bankroll with a $1 minimum bet, many small edges and arbs size
+  to $0 or die after rounding. They are still logged (stake 0) so their CLV
+  is measured.

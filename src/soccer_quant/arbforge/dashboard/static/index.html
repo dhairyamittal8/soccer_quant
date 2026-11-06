@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArbForge Paper Desk</title>
+<style>
+  :root {
+    --ink: #1a1a1a; --paper: #fafaf7; --rule: #d8d4cc; --muted: #6b665d;
+    --faint: #efece4; --accent: #b3261e; --good: #1f6b3a; --warn-bg: #fbeeed;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --serif: Charter, "Iowan Old Style", Georgia, serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8e6e1; --paper: #161614; --rule: #3a3833; --muted: #a39e94;
+      --faint: #24231f; --accent: #ef6a5e; --good: #6fcf8f; --warn-bg: #2c1b19;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 var(--serif); }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0; }
+  h2 { font-size: 15px; font-weight: 600; margin: 32px 0 8px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .banner { margin: 16px 0 0; padding: 10px 12px; border-left: 3px solid var(--accent);
+            background: var(--warn-bg); font-size: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 4px 24px; margin-top: 20px; }
+  .kpi .label { color: var(--muted); font-size: 12px; }
+  .kpi .value { font: 600 18px/1.3 var(--mono); }
+  .neg { color: var(--accent); } .pos { color: var(--good); }
+  .muted { color: var(--muted); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px;
+       border-bottom: 1px solid var(--ink); padding: 4px 8px 4px 0; white-space: nowrap; }
+  td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--faint); vertical-align: top; }
+  td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  .tag { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--rule); border-radius: 3px; }
+  .tag.bad { border-color: var(--accent); color: var(--accent); }
+  .tag.ok { border-color: var(--good); color: var(--good); }
+  .empty { color: var(--muted); font-style: italic; padding: 8px 0; }
+  svg text { font: 12px var(--mono); fill: var(--muted); }
+  footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ArbForge paper desk</h1>
+  <div class="sub" id="meta">Loading…</div>
+  <div class="banner">Paper trading only. Nothing here places a bet or touches a sportsbook account.
+    <span id="trust"></span></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <h2>Paper bankroll</h2>
+  <div id="equity"></div>
+
+  <h2>Arbitrage (live)</h2>
+  <div class="tablewrap" id="arbs"></div>
+
+  <h2>+EV vs no-vig consensus (live)</h2>
+  <div class="tablewrap" id="ev"></div>
+
+  <h2>Model trust gate</h2>
+  <div class="tablewrap" id="gates"></div>
+
+  <h2>Paper ledger (latest 50)</h2>
+  <div class="tablewrap" id="ledger"></div>
+
+  <footer>Refreshes every 60 s. CLV = price / closing price − 1. Opportunities are recomputed
+    on view and only logged by <code>python -m soccer_quant.arbforge scan</code>.</footer>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const pct = (v, d = 1) => v === null || v === undefined ? "n/a" : (v * 100).toFixed(d) + "%";
+const money = (v) => v === null || v === undefined ? "n/a"
+  : (Number(v) < 0 ? "\u2212$" : "$") + Math.abs(Number(v)).toFixed(2);
+const when = (iso) => iso ? new Date(iso).toLocaleString([], {dateStyle: "short", timeStyle: "short"}) : "n/a";
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+
+function table(columns, rows, emptyText) {
+  if (!rows.length) return el("div", {class: "empty"}, emptyText);
+  const head = el("tr", {}, ...columns.map(c => el("th", {class: c.num ? "num" : ""}, c.label)));
+  const body = rows.map(r => el("tr", {}, ...columns.map(c => {
+    const v = c.get(r);
+    const td = el("td", {class: c.num ? "num" : ""});
+    if (v instanceof Node) td.append(v); else td.textContent = v;
+    if (c.tone) { const t = c.tone(r); if (t) td.classList.add(t); }
+    return td;
+  })));
+  return el("table", {}, el("thead", {}, head), el("tbody", {}, ...body));
+}
+
+function tag(text, kind) { return el("span", {class: "tag " + (kind || "")}, text); }
+const tone = (v) => v > 0 ? "pos" : v < 0 ? "neg" : "";
+
+function equityChart(curve, start) {
+  const host = $("equity"); host.replaceChildren();
+  if (curve.length < 2) { host.append(el("div", {class: "empty"}, "No settled paper bets yet.")); return; }
+  const W = 720, H = 180, L = 56, R = 72, T = 12, B = 24;
+  const ys = curve.map(p => p[1]);
+  const lo = Math.min(...ys, start), hi = Math.max(...ys, start);
+  const x = i => L + (W - L - R) * i / (curve.length - 1);
+  const y = v => hi === lo ? H / 2 : T + (H - T - B) * (hi - v) / (hi - lo);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", "100%");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Paper bankroll over ${curve.length - 1} settled bets`);
+  const mk = (name, a) => { const n = document.createElementNS(NS, name);
+    for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); svg.append(n); return n; };
+  mk("line", {x1: L, x2: W - R, y1: y(start), y2: y(start), stroke: "var(--rule)", "stroke-dasharray": "3 3"});
+  mk("line", {x1: L, x2: L, y1: y(hi), y2: y(lo), stroke: "var(--muted)", "stroke-width": .5});
+  const tl = (txt, ty) => { const t = mk("text", {x: L - 6, y: ty + 4, "text-anchor": "end"}); t.textContent = txt; };
+  tl(money(hi), y(hi)); tl(money(lo), y(lo));
+  mk("polyline", {fill: "none", stroke: "var(--ink)", "stroke-width": 1.4,
+    points: curve.map((p, i) => `${x(i)},${y(p[1])}`).join(" ")});
+  const last = curve[curve.length - 1][1];
+  mk("circle", {cx: x(curve.length - 1), cy: y(last), r: 3.5, fill: "var(--accent)"});
+  const lt = mk("text", {x: x(curve.length - 1) + 8, y: y(last) + 4, fill: "var(--accent)"});
+  lt.textContent = money(last);
+  const bt = mk("text", {x: L, y: H - 6}); bt.textContent = `${curve.length - 1} settled bets`;
+  host.append(svg);
+}
+
+function render(s) {
+  $("meta").textContent = `Updated ${when(s.generated_at)} · last odds fetch ${when(s.feed.last_fetch_at)}` +
+    ` · API credits left ${s.feed.credits_remaining ?? "n/a"} · ${s.feed.markets} live markets from ${s.feed.books} books`;
+  $("trust").textContent = s.ev_trusted
+    ? " The consensus-EV method has passed its backtest gate."
+    : " The consensus-EV method has NOT passed its backtest gate, so treat its flags as untrusted.";
+
+  const L = s.ledger;
+  const kpi = (label, value, cls) => el("div", {class: "kpi"}, el("div", {class: "label"}, label),
+                                        el("div", {class: "value " + (cls || "")}, value));
+  $("kpis").replaceChildren(
+    kpi("Bankroll", money(s.bankroll.current), tone(s.bankroll.current - s.bankroll.start)),
+    kpi("Paper P&L", money(L.pnl), tone(L.pnl)),
+    kpi("ROI (settled)", pct(L.roi), tone(L.roi)),
+    kpi("Max drawdown", pct(L.max_drawdown)),
+    kpi("Avg CLV", pct(L.avg_clv, 2), tone(L.avg_clv)),
+    kpi("Beat close", pct(L.clv_beat_rate, 0)),
+    kpi("Bets staked / flagged", `${L.staked_bets} / ${L.flagged}`),
+    kpi("Open · missing close", `${L.open} · ${L.missing_closing}`),
+  );
+  equityChart(L.equity_curve, s.bankroll.start);
+
+  $("arbs").replaceChildren(table([
+    {label: "Match", get: r => r.match},
+    {label: "Kickoff", get: r => when(r.kickoff)},
+    {label: "Market", get: r => r.market},
+    {label: "Margin", num: true, get: r => pct(r.margin, 2)},
+    {label: "Legs (book @ price → stake)", get: r => r.legs.map(l => `${l.outcome}: ${l.book} @ ${l.price.toFixed(2)} → ${money(l.stake)}`).join(" · ")},
+    {label: "Guaranteed", num: true, get: r => r.alive ? money(r.profit) : "-"},
+    {label: "Status", get: r => r.alive ? tag("alive", "ok") : tag(r.reason, "bad")},
+  ], s.arbs, "No arbs in the current odds."));
+
+  $("ev").replaceChildren(table([
+    {label: "Match", get: r => r.match},
+    {label: "Kickoff", get: r => when(r.kickoff)},
+    {label: "Market", get: r => r.market},
+    {label: "Pick", get: r => `${r.outcome} @ ${r.book}`},
+    {label: "Price", num: true, get: r => r.price.toFixed(2)},
+    {label: "Fair p", num: true, get: r => r.fair_probability.toFixed(3)},
+    {label: "EV", num: true, get: r => pct(r.ev, 1), tone: r => tone(r.ev)},
+    {label: "Stake", num: true, get: r => r.stake > 0 ? money(r.stake) : "-"},
+    {label: "Consensus", get: r => r.source},
+    {label: "Note", get: r => r.stake > 0 ? (s.ev_trusted ? "" : tag("untrusted", "bad")) : r.reason},
+  ], s.ev_bets, "No +EV prices above the threshold right now."));
+
+  $("gates").replaceChildren(table([
+    {label: "Strategy", get: r => r.model},
+    {label: "Verdict", get: r => r.passed ? tag("PASS", "ok") : tag("FAIL", "bad")},
+    {label: "Log loss", num: true, get: r => r.log_loss?.toFixed(4) ?? "n/a"},
+    {label: "Constant", num: true, get: r => r.constant_log_loss?.toFixed(4) ?? "n/a"},
+    {label: "Market", num: true, get: r => r.market_log_loss?.toFixed(4) ?? "n/a"},
+    {label: "Bets", num: true, get: r => r.n_bets ?? "n/a"},
+    {label: "ROI", num: true, get: r => pct(r.roi), tone: r => tone(r.roi)},
+    {label: "Avg CLV", num: true, get: r => pct(r.avg_clv, 2), tone: r => tone(r.avg_clv)},
+    {label: "Failed checks", get: r => r.failed_checks.join(", ") || "-"},
+    {label: "Evaluated", get: r => when(r.evaluated_at)},
+  ], s.gates, "No backtest recorded yet. Run: python -m soccer_quant.arbforge.backtest --csv <dir> --record"));
+
+  $("ledger").replaceChildren(table([
+    {label: "#", num: true, get: r => r.id},
+    {label: "Flagged", get: r => when(r.flagged_at)},
+    {label: "Type", get: r => r.kind},
+    {label: "Match", get: r => r.match},
+    {label: "Pick", get: r => `${r.market} ${r.selection} @ ${r.book}`},
+    {label: "Price", num: true, get: r => r.price.toFixed(2)},
+    {label: "Stake", num: true, get: r => money(r.stake)},
+    {label: "Close", num: true, get: r => r.closing_price ? r.closing_price.toFixed(2) : "-"},
+    {label: "CLV", num: true, get: r => r.closing_price ? pct(r.price / r.closing_price - 1) : "-",
+     tone: r => r.closing_price ? tone(r.price / r.closing_price - 1) : ""},
+    {label: "Result", get: r => r.result ?? "open"},
+    {label: "P&L", num: true, get: r => r.pnl === null ? "-" : money(r.pnl), tone: r => tone(r.pnl)},
+    {label: "", get: r => r.trusted ? "" : tag("untrusted")},
+  ], s.recent_bets, "Ledger is empty."));
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/state", {cache: "no-store"});
+    if (!res.ok) throw new Error(res.status);
+    render(await res.json());
+  } catch (e) {
+    $("meta").textContent = "Could not load state: " + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 60000);
+</script>
+</body>
+</html>
