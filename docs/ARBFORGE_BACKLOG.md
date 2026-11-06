@@ -25,6 +25,11 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 16 | Monte Carlo risk-of-ruin of the current staking on bootstrapped paper/backtest bets | done |
 | 17 | Per-book softness ranking (where edges come from) in backtest + ledger | done |
 | 18 | Nested walk-forward tuning of Elo K / home advantage | done |
+| 19 | BTTS market: scanner outcomes Yes/No + scoreline-model P(BTTS) in walk-forward/replay (when data has it) | todo |
+| 20 | `arbforge export`: CSV export of ledger (+ closing, settlement) for analysis | todo |
+| 21 | Backtest prediction cache keyed by data hash (fast reruns) | todo |
+| 22 | Docs overhaul: ARBFORGE.md feature map + README section | todo |
+| 23 | Odds API response contract (pydantic) + sanitized fixture recorder for when the host is reachable | todo |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
