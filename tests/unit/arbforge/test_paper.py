@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -174,3 +175,23 @@ def test_attribution_segments(conn: sqlite3.Connection) -> None:
         ),
         Decimal(0),
     )
+
+
+def test_export_csv(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    import csv
+
+    from soccer_quant.arbforge.paper import EXPORT_COLUMNS, export_csv
+
+    seed_opportunities(conn)
+    log_scan(conn, scan(conn, S, now=NOW), ev_trusted=False)
+    close_at = KICKOFF - timedelta(minutes=5)
+    for book in ("pinnacle", "draftkings", "fanduel", "betmgm"):
+        add_book(conn, book, h2h("2.20", "3.50", "3.50"), at=close_at)
+    capture_closing_lines(conn, S, now=KICKOFF + timedelta(minutes=1))
+    n = export_csv(conn, tmp_path / "out" / "ledger.csv")
+    with (tmp_path / "out" / "ledger.csv").open() as fh:
+        rows = list(csv.DictReader(fh))
+    assert n == len(rows) > 0
+    assert tuple(rows[0]) == EXPORT_COLUMNS
+    assert all(r["clv"] for r in rows)
+    assert all(r["result"] == "" for r in rows)  # not settled yet

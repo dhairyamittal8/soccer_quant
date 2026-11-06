@@ -58,9 +58,11 @@ def test_scan_close_settle_summary(db_path: Path, capsys: pytest.CaptureFixture[
     assert "EV " in out
     assert "ev_trusted=False" in out
 
-    for cmd in ("close", "settle", "summary"):
+    for cmd in ("close", "settle", "summary", "export"):
         assert main([cmd]) == 0
     out = capsys.readouterr().out
     assert "closing lines captured=0" in out
     assert "settled=0" in out
     assert "gate consensus_ev: NOT PASSED" in out
+    assert "exported" in out
+    assert (db_path.parent / "exports" / "ledger.csv").exists()

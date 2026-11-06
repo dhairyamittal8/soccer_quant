@@ -7,6 +7,7 @@
 - `summary`: paper P&L, ROI, drawdown, CLV, and model-gate status.
 - `report`: write a dated markdown report (ledger, attribution, gates,
   credits, today's flags, CLV drift alert) to `data/reports/`.
+- `export`: write the full ledger to `data/exports/ledger.csv`.
 - `verify`: replay every staked paper bet through a NautilusTrader backtest
   (backtest-only, ADR-0016) and check its fills and P&L against the ledger.
 
@@ -54,7 +55,7 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge", description=__doc__)
     parser.add_argument(
-        "command", choices=["scan", "close", "settle", "summary", "verify", "report"]
+        "command", choices=["scan", "close", "settle", "summary", "verify", "report", "export"]
     )
     args = parser.parse_args(argv)
     settings = load_settings().arbforge
@@ -102,6 +103,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             drift = clv_drift(conn)
             print(f"wrote {path}\nclv drift: {drift.message}")
             return 2 if drift.alert else 0
+        elif args.command == "export":
+            from soccer_quant.arbforge.paper import export_csv
+
+            out = settings.db_path.parent / "exports" / "ledger.csv"
+            print(f"exported {export_csv(conn, out)} bets to {out}")
         elif args.command == "verify":
             from soccer_quant.integrations.nautilus.betting import load_ledger_bets, replay
 

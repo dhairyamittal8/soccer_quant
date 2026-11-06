@@ -20,10 +20,12 @@ CLV uses the same definition as `pricing.clv.ClosingLineValue.clv`:
 
 from __future__ import annotations
 
+import csv
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import from_iso, to_iso
@@ -444,8 +446,67 @@ def attribution(conn: sqlite3.Connection) -> list[SegmentStats]:
     return out
 
 
+EXPORT_COLUMNS = (
+    "bet_id",
+    "flagged_at",
+    "kind",
+    "group_id",
+    "sport_key",
+    "commence_time",
+    "home_team",
+    "away_team",
+    "bookmaker",
+    "market",
+    "point",
+    "outcome",
+    "price",
+    "stake",
+    "fair_probability",
+    "expected_value",
+    "probability_source",
+    "trusted",
+    "reason",
+    "closing_price",
+    "closing_fair_probability",
+    "clv",
+    "result",
+    "pnl",
+    "settled_at",
+)
+
+
+def export_csv(conn: sqlite3.Connection, path: Path) -> int:
+    """Write the full ledger (flag + closing line + settlement, one row per
+    bet) to CSV for outside analysis. Returns the row count."""
+    rows = conn.execute(
+        """SELECT b.bet_id, b.flagged_at, b.kind, b.group_id, e.sport_key, e.commence_time,
+                  e.home_team, e.away_team, b.bookmaker, b.market, b.point, b.outcome, b.price,
+                  b.stake, b.fair_probability, b.expected_value, b.probability_source,
+                  b.trusted, b.reason, c.closing_price, c.closing_fair_probability,
+                  s.result, s.pnl, s.settled_at
+           FROM paper_bets b JOIN events e ON e.event_id = b.event_id
+           LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
+           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           ORDER BY b.bet_id"""
+    ).fetchall()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=EXPORT_COLUMNS)
+        writer.writeheader()
+        for r in rows:
+            record = {k: r[k] for k in r.keys()}  # noqa: SIM118 - sqlite3.Row
+            record["clv"] = (
+                ""
+                if r["closing_price"] is None
+                else f"{Decimal(r['price']) / Decimal(r['closing_price']) - 1:.6f}"
+            )
+            writer.writerow({k: "" if record.get(k) is None else record[k] for k in EXPORT_COLUMNS})
+    return len(rows)
+
+
 __all__ = [
     "CLOSING_WINDOW",
+    "EXPORT_COLUMNS",
     "ClosingReport",
     "LedgerSummary",
     "LogReport",
@@ -453,6 +514,7 @@ __all__ = [
     "attribution",
     "bet_result",
     "capture_closing_lines",
+    "export_csv",
     "log_scan",
     "settle_bets",
     "summarize",
