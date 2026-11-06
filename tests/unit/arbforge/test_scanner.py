@@ -182,3 +182,29 @@ def test_scan_end_to_end(conn: sqlite3.Connection) -> None:
     assert result.markets == 1
     assert result.arbs
     assert result.ev_bets
+
+
+class TestFixtureExposure:
+    def test_two_ev_bets_on_one_fixture_are_capped(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.90", "3.40", "3.50"))
+        add_book(conn, "betmgm", h2h("2.10", "3.40", "4.80"))
+        uncapped = scan(conn, ArbForgeSettings(max_fixture_fraction=1.0), now=NOW)
+        total = sum(b.sizing.stake for b in uncapped.ev_bets)
+        assert total > Decimal("5")  # the scenario genuinely exceeds a $5 cap
+        capped = scan(conn, ArbForgeSettings(max_fixture_fraction=0.05), now=NOW)
+        assert sum(b.sizing.stake for b in capped.ev_bets) <= Decimal("5")
+        assert capped.ev_bets[0].sizing.stake == uncapped.ev_bets[0].sizing.stake  # best EV first
+        assert any("fixture cap" in b.sizing.reason for b in capped.ev_bets)
+
+    def test_logged_bet_is_not_double_counted(self, conn: sqlite3.Connection) -> None:
+        from soccer_quant.arbforge.paper import log_scan
+        from soccer_quant.arbforge.scanner import open_exposure
+
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
+        first = scan(conn, S, now=NOW)
+        log_scan(conn, first, ev_trusted=False)
+        assert open_exposure(conn)["e1"] == first.ev_bets[0].sizing.stake
+        again = scan(conn, S, now=NOW + timedelta(minutes=1))
+        assert again.ev_bets[0].sizing.stake == first.ev_bets[0].sizing.stake

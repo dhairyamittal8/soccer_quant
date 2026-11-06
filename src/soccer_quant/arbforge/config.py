@@ -67,6 +67,11 @@ class ArbForgeSettings(BaseModel):
     max_bet_fraction: float = Field(default=0.05, gt=0.0, le=1.0)
     """Hard cap on any single stake (each arb leg included), as a fraction of
     bankroll."""
+    max_fixture_fraction: float = Field(default=0.10, gt=0.0, le=1.0)
+    """Cap on combined +EV stake on one fixture (all markets, including bets
+    already open in the ledger), as a fraction of bankroll. Same-fixture
+    bets are one pool of risk (`risk.gate.FixtureCorrelationLimit`'s rule).
+    Arbs are hedged and excluded."""
     arb_max_fraction: float = Field(default=0.10, gt=0.0, le=1.0)
     """Cap on the total outlay across all legs of one arb."""
     min_bet: Decimal = Field(default=Decimal("1.00"), gt=Decimal("0"))

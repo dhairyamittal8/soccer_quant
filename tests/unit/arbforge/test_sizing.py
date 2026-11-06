@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from soccer_quant.arbforge.config import ArbForgeSettings
-from soccer_quant.arbforge.sizing import floor_to_step, size_arb, size_ev_bet
+from soccer_quant.arbforge.sizing import apply_fixture_cap, floor_to_step, size_arb, size_ev_bet
 from soccer_quant.pricing.expected_value import ExpectedValue
 
 S = ArbForgeSettings()
@@ -139,3 +139,40 @@ class TestArbSizing:
                 assert a.worst_case_profit > 0
                 assert all(s >= S.min_bet for s in a.stakes)
                 assert a.outlay <= Decimal(str(S.arb_max_fraction)) * S.bankroll
+
+
+class TestFixtureCap:
+    def test_shrinks_in_priority_order(self) -> None:
+        s = ArbForgeSettings()  # cap = 10% of $100 = $10
+        out = apply_fixture_cap(
+            [
+                ("e1", Decimal("5")),
+                ("e1", Decimal("4")),
+                ("e1", Decimal("3")),
+                ("e2", Decimal("5")),
+            ],
+            open_exposure={},
+            settings=s,
+        )
+        assert out == [Decimal("5"), Decimal("4"), Decimal("1.00"), Decimal("5")]
+
+    def test_open_exposure_counts_and_min_bet_drops(self) -> None:
+        s = ArbForgeSettings()
+        out = apply_fixture_cap(
+            [("e1", Decimal("5")), ("e1", Decimal("2"))],
+            open_exposure={"e1": Decimal("9.50")},
+            settings=s,
+        )
+        assert out == [Decimal("0"), Decimal("0")]  # $0.50 room < $1 min bet
+
+    def test_invariant_random(self) -> None:
+        rng = random.Random(4)
+        s = ArbForgeSettings()
+        for _ in range(500):
+            props = [(rng.choice("abc"), Decimal(rng.choice(["1", "2.5", "5"]))) for _ in range(8)]
+            out = apply_fixture_cap(props, open_exposure={}, settings=s)
+            for ev in "abc":
+                assert sum(o for (e, _), o in zip(props, out, strict=True) if e == ev) <= Decimal(
+                    "10"
+                )
+            assert all(o == 0 or o >= s.min_bet for o in out)

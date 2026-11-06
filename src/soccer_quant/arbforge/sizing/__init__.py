@@ -106,4 +106,34 @@ def size_arb(prices: Sequence[Decimal], settings: ArbForgeSettings) -> ArbStakes
     return ArbStakes(prices_t, implied_sum, margin, stakes, outlay, worst, alive, reason)
 
 
-__all__ = ["ArbStakes", "StakeDecision", "floor_to_step", "size_arb", "size_ev_bet"]
+def apply_fixture_cap(
+    proposals: Sequence[tuple[str, Decimal]],
+    *,
+    open_exposure: dict[str, Decimal],
+    settings: ArbForgeSettings,
+) -> list[Decimal]:
+    """Shrink (event_id, stake) proposals, taken in the given priority order,
+    so the total per event (open ledger exposure included) stays within
+    `max_fixture_fraction * bankroll`. Shrunk stakes are floored to the step,
+    and any below the min bet become 0."""
+    cap = Decimal(str(settings.max_fixture_fraction)) * settings.bankroll
+    used = dict(open_exposure)
+    out: list[Decimal] = []
+    for event_id, stake in proposals:
+        room = max(_ZERO, cap - used.get(event_id, _ZERO))
+        allowed = floor_to_step(min(stake, room), settings.stake_step)
+        if allowed < settings.min_bet:
+            allowed = _ZERO
+        used[event_id] = used.get(event_id, _ZERO) + allowed
+        out.append(allowed)
+    return out
+
+
+__all__ = [
+    "ArbStakes",
+    "StakeDecision",
+    "apply_fixture_cap",
+    "floor_to_step",
+    "size_arb",
+    "size_ev_bet",
+]

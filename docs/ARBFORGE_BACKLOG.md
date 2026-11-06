@@ -13,7 +13,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 4 | Over/Under 2.5 in walk-forward + replay (scoreline models give P(over)) | done |
 | 5 | Gate: multiple-testing awareness (trial count, Bonferroni-style CLV t-test) | done |
 | 6 | Stale-line / steam detection from stored snapshots (soft book lagging a Pinnacle move) | done |
-| 7 | Fixture exposure cap across simultaneous flags (risk.gate FixtureCorrelationLimit) | todo |
+| 7 | Fixture exposure cap across simultaneous flags (risk.gate FixtureCorrelationLimit) | done |
 | 8 | Credit-aware fetch planner (sweeps + closing-line captures before kickoffs) | todo |
 | 9 | Dashboard: reliability chart and CLV distribution | todo |
 
@@ -24,3 +24,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:26 UTC: #4 Over/Under 2.5: totals walk-forward (constant/market/poisson/dixon_coles), replay on bet365 + best-price, CLV vs Pinnacle close, gated as totals_*. Synthetic: totals_consensus_ev 266 bets, +3.5% CLV, all checks met (still never trusted: synthetic). Scoreline models -1.2% CLV.
 - 16:28 UTC: #5 gate check clv_significant: one-sided t-test of mean CLV > 0 at alpha/trials (every strategy in a run is a trial).
 - 16:29 UTC: #6 scanner/movement: Pinnacle no-vig moves >= 2pp within 6h; EV flags tagged with the move and 'stale soft line' when the book's quote predates it. Shown in ledger reason + dashboard 'Sharp move' column.
+- 16:33 UTC: #7 per-fixture +EV exposure cap (default 10% of bankroll, open ledger exposure included, arbs excluded as hedged), applied in scan in EV order.
