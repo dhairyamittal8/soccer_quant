@@ -1,32 +1,67 @@
-# ArbForge runbook (paper trading only)
+# ArbForge: paper-trading arbitrage and +EV research
 
 ArbForge finds soccer arbitrage and +EV prices, sizes them for a notional
-$100 bankroll, and logs every flag to an append-only paper ledger. It never
-places bets. The hard rules are in [`CLAUDE.md`](../CLAUDE.md).
+$100 bankroll, and logs every flag to an append-only paper ledger, along
+with its closing line and result. **It never places bets.** The hard rules
+are in [`CLAUDE.md`](../CLAUDE.md). Third-party library boundaries are in
+[ADR-0016](adr/0016-third-party-betting-libraries.md).
+
+## How it decides what to trust
+
+Nothing is "good" until a walk-forward backtest says so. Every strategy has
+to pass **all** of the following gate checks before its flags are treated as
+actionable:
+
+| Check | Meaning |
+|---|---|
+| `beats_constant_log_loss` | Better probabilities than the training-rate baseline, on identical rows |
+| `beats_constant_majority_folds` | …on most seasons, not one lucky season |
+| `enough_bets` | At least 100 paper bets in the replay |
+| `positive_clv` | Mean closing-line value against Pinnacle's no-vig close is > 0 |
+| `clv_significant` | …and significant at α / (number of strategies tested), Bonferroni |
+| `beats_naive_betting_roi` | ROI above "flat-stake the Pinnacle favourite at the best price" |
+
+Synthetic data can never pass or be recorded. The backtest report also
+shows ROI at 2% slippage, book softness, and a Monte Carlo risk-of-ruin
+under the *market-true* assumption (the Pinnacle close as the truth).
+
+## Feature map
+
+| Area | Module | What it does |
+|---|---|---|
+| Odds feed | `arbforge/fetcher` | The Odds API v4 (free `events`, odds, scores); credit tracking with a hard reserve stop; credit-aware planner (closing sweeps first); cron-safe `due`; strict response contract + fixture recorder |
+| Store | `arbforge/db.py` | SQLite; the paper ledger is append-only, enforced by triggers |
+| Scanner | `arbforge/scanner` | Fresh, complete books only (1X2 incl. Draw, O/U, BTTS); cross-book arbs after vig, re-checked after stake rounding; +EV vs Shin-devigged Pinnacle (or a leave-one-out median); sharp-move / stale-line tagging; exchange commission → effective odds; palpable-error / implausible-EV guard; per-fixture exposure cap |
+| Sizing | `arbforge/sizing` | 0.25 Kelly (`risk.staking`), 5% cap, step rounding, min bet; arb leg sizing; fixture cap |
+| Paper ledger | `arbforge/paper` | Logs every flag (stake 0 if unstaked or suspect); closing lines (net of commission); settlement (h2h, totals incl. pushes, BTTS); summary, attribution, CSV export |
+| Models | `arbforge/models` | Elo (self-updating, and nested-tuned `elo_tuned`), Poisson, Dixon-Coles, LightGBM (repo models), market-anchored `blend_<model>`, Platt `calibrated_<model>`, O/U 2.5 totals; season walk-forward with weekly blocks and leakage assertions; JSON prediction cache |
+| Backtest | `arbforge/backtest` | Chronological replay with live sizing; CLV; bootstrap ROI CI; slippage stress; risk of ruin; book softness; historical arbs; trust gate |
+| Reports | `arbforge/report.py`, `dashboard/` | Daily markdown report with a CLV drift alert; read-only localhost dashboard (live arbs/EV, P&L, reliability, CLV histogram, attribution, gates, decimal/American odds) |
+| Integrations | `integrations/sportsbet`, `integrations/nautilus` | sports-betting bettors through our gate (optional extra); NautilusTrader backtest replay of the ledger (`arbforge verify`) |
 
 ## One-time setup
 
 ```bash
 make install                  # includes the optional sports-betting extra
-cp .env.example .env          # then set SOCCER_QUANT_ARBFORGE__ODDS_API_KEY
+cp .env.example .env          # set SOCCER_QUANT_ARBFORGE__ODDS_API_KEY
 ```
 
-## Prove the edge first (backtest + gate)
+## Prove the edge first
 
 1. Download football-data.co.uk season CSVs, at least 3 seasons per league.
    For example `https://www.football-data.co.uk/mmz4281/2324/E0.csv`
    (E0 = EPL, SP1, D1, I1, F1), saved under `data/football_data/`.
-2. Run the walk-forward backtest and record the gate results:
+2. Backtest and record the gate:
 
 ```bash
 uv run python -m soccer_quant.arbforge.backtest --csv data/football_data/ --record
+# options: --models elo,blend_dixon_coles,sportsbet_odds_comparison,...
+#          --totals-models poisson,dixon_coles   --ruin-sims 500   --no-cache
 ```
 
-To be trusted, a strategy must beat the constant baseline's log loss (pooled
-and on most folds), make at least 100 bets, have mean CLV > 0 against the
-Pinnacle no-vig close, and beat the naive `favourite_flat` ROI. `--synthetic`
-runs the same pipeline on generated data, for smoke testing only. Synthetic
-results can never be recorded or trusted.
+The live scanner trusts +EV flags only after `consensus_ev` has a passing
+gate row. Run the backtest with `--synthetic` for an offline smoke test
+(never trusted).
 
 ## Daily paper loop
 
@@ -35,40 +70,52 @@ results can never be recorded or trusted.
 | Estimate cost | `uv run python -m soccer_quant.arbforge.fetcher cost` | 0 |
 | Refresh kickoff times | `... arbforge.fetcher events` | 0 (free endpoint) |
 | See the budgeted schedule | `... arbforge.fetcher plan` | 0 |
-| Automate fetching (cron every 5 min) | `... arbforge.fetcher due` | only planned sweeps |
-| Pull odds (a few times a day, plus once ~5 min before kickoffs) | `... arbforge.fetcher odds` | ~12 per sweep |
+| Automate odds pulls (cron every 5 min) | `... arbforge.fetcher due` | planned sweeps only |
+| Manual odds sweep | `... arbforge.fetcher odds` | ~12 per sweep |
 | Scan and log flags | `uv run python -m soccer_quant.arbforge scan` | 0 |
 | Record closing lines (after kickoff) | `... arbforge close` | 0 |
 | Pull final scores | `... arbforge.fetcher scores` | ~2 per league |
 | Settle | `... arbforge settle` | 0 |
-| Summary (incl. attribution) | `... arbforge summary` | 0 |
+| Summary + attribution | `... arbforge summary` | 0 |
 | Daily report + CLV drift alert | `... arbforge report` → `data/reports/YYYY-MM-DD.md` | 0 |
-| Cross-check the ledger in NautilusTrader | `uv run python -m soccer_quant.arbforge verify` | 0 |
-| Dashboard (decimal/American toggle) | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
+| Export ledger | `... arbforge export` → `data/exports/ledger.csv` | 0 |
+| Cross-check in NautilusTrader | `... arbforge verify` | 0 |
+| Dashboard | `uv run python -m soccer_quant.arbforge.dashboard` → http://127.0.0.1:8765 | 0 |
+| Record a real API fixture | `... arbforge.fetcher record` | one odds sweep |
 
-The free Odds API tier is about 500 credits a month, so schedule sweeps
-sparingly. The fetcher hard-stops below `min_credits_reserve` (50).
+The free Odds API tier is about 500 credits a month. The fetcher
+hard-stops below `min_credits_reserve` (50), and the planner spends credits
+on closing lines first.
 
 ## Third-party integrations (ADR-0016)
 
 | Library | How it's used | What is banned |
 |---|---|---|
-| sports-betting (optional extra) | `--models sportsbet_odds_comparison,sportsbet_classifier` in the backtest. Its bettors run through ArbForge's walk-forward and trust gate on ArbForge's as-of features. | `sportsbet.execution` / `.mcp` / `.cli` (real sportsbook automation). Its `[execution]` extra. Loading pickles. |
-| NautilusTrader | `arbforge verify`: every staked paper bet is replayed as a BACK order through `BacktestEngine` on a synthetic BETTING venue, and fills and P&L must match the ledger. | `nautilus_trader.adapters` (Betfair etc.), `nautilus_trader.live`. |
-| WagerBrain | Not installed. Its correct odds math is ported to `arbforge/oddsmath.py` (American/fractional odds, commission margin). | Importing it. Its Kelly is sign-flipped. |
+| sports-betting (optional extra) | `--models sportsbet_odds_comparison,sportsbet_classifier`, run through our walk-forward and gate | `sportsbet.execution` / `.mcp` / `.cli` (real sportsbook automation), its `[execution]` extra, loading pickles |
+| NautilusTrader | `arbforge verify`: every staked paper bet is replayed as a BACK order through `BacktestEngine`, and fills and P&L must match the ledger | `nautilus_trader.adapters` (Betfair etc.), `nautilus_trader.live` |
+| WagerBrain | Not installed. Its correct odds math is ported to `arbforge/oddsmath.py` | importing it. Its Kelly is sign-flipped |
 
-`make lint` enforces all of this via `scripts/check_third_party_boundaries.py`.
+`make lint` enforces these via `scripts/check_third_party_boundaries.py`.
+
+## Configuration (env `SOCCER_QUANT_ARBFORGE__<NAME>`)
+
+Key settings: `BANKROLL` (100), `KELLY_FRACTION` (0.25), `MAX_BET_FRACTION`
+(0.05), `MAX_FIXTURE_FRACTION` (0.10), `ARB_MAX_FRACTION` (0.10), `MIN_BET` (1.00),
+`STAKE_STEP` (0.50), `MIN_EV` (0.02), `MIN_ARB_MARGIN` (0.005),
+`MAX_PLAUSIBLE_EV` (0.25), `PALPABLE_DEVIATION` (0.30), `MARKETS`
+(`["h2h","totals"]`, add `"btts"`), `BETTABLE_BOOKS` / `SHARP_BOOKS`,
+`COMMISSIONS`, `MAX_QUOTE_AGE_MINUTES` (30), `MIN_CREDITS_RESERVE` (50),
+`DB_PATH`. See `src/soccer_quant/arbforge/config.py`.
 
 ## Known limits
 
-- US books plus Pinnacle as the reference. A sharp consensus from US books
-  alone is weak, so when Pinnacle doesn't quote a market, the fallback is a
-  leave-one-out median and is labelled as such.
-- The Odds API fixtures in `tests/fixtures/arbforge/odds_api/` were
-  hand-built in the v4 shape (the sandbox couldn't reach the API). Verify
-  them against a real response once a key is set.
+- Bettable books are US; Pinnacle is reference only. Without Pinnacle the
+  consensus is a leave-one-out median of soft books, which is weaker, and is
+  labelled as such.
+- The Odds API fixtures were hand-built in the v4 shape, because the build
+  sandbox couldn't reach the API. Run `fetcher record` once a key is set.
+- football-data.co.uk has no BTTS odds, so BTTS is live-only (not backtested).
 - Nautilus doesn't settle sports outcomes in a backtest. `verify` applies the
   ledger's recorded results to Nautilus's fills.
-- On a $100 bankroll with a $1 minimum bet, many small edges and arbs size
-  to $0 or die after rounding. They are still logged (stake 0) so their CLV
-  is measured.
+- On $100 with a $1 minimum bet, many small edges and arbs size to $0 or die
+  after rounding. They are still logged (stake 0) so their CLV is measured.
