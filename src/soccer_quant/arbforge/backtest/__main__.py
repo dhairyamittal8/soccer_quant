@@ -1,0 +1,158 @@
+"""CLI: `python -m soccer_quant.arbforge.backtest`.
+
+    # Real data: football-data.co.uk season CSVs you've downloaded locally
+    python -m soccer_quant.arbforge.backtest --csv data/football_data/ --record
+
+    # Offline smoke run on SYNTHETIC data (never recorded, never trusted)
+    python -m soccer_quant.arbforge.backtest --synthetic
+
+`--record` appends each strategy's gate result to the SQLite store. The live
+scanner trusts +EV flags only once `consensus_ev` has a passing row there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from soccer_quant.arbforge.backtest import (
+    REQUIRED_CHECKS,
+    BacktestReport,
+    record_gate,
+    run_backtest,
+)
+from soccer_quant.arbforge.db import connect, utc_now
+from soccer_quant.arbforge.models.history import load_csvs
+from soccer_quant.arbforge.models.synthetic import write_league
+from soccer_quant.config.settings import load_settings
+
+
+def _paths(inputs: Sequence[str]) -> list[Path]:
+    out: list[Path] = []
+    for raw in inputs:
+        p = Path(raw)
+        out.extend(sorted(p.glob("*.csv")) if p.is_dir() else [p])
+    return out
+
+
+def _f(value: object, pct: bool = False) -> str:
+    if value is None:
+        return "n/a"
+    if isinstance(value, float):
+        return f"{value:.2%}" if pct else f"{value:.4f}"
+    return str(value)
+
+
+def render(report: BacktestReport) -> str:
+    wf = report.walk_forward
+    lines = []
+    if report.synthetic:
+        lines.append("*** SYNTHETIC DATA: results say nothing about real markets ***")
+    lines.append(f"test folds={wf.folds} rows={len(wf.rows)} excluded(no price)={wf.excluded_rows}")
+    lines.append("")
+    lines.append(f"{'model':<12} {'logloss':>8} {'brier':>7} {'rps':>7} {'acc':>6} {'ece':>7}")
+    for name, r in report.model_reports.items():
+        m = r.pooled
+        lines.append(
+            f"{name:<12} {m.log_loss:>8.4f} {m.brier:>7.4f} {m.rps:>7.4f} "
+            f"{m.accuracy:>6.3f} {m.ece:>7.4f}"
+        )
+    lines.append("")
+    lines.append(
+        f"{'strategy':<14} {'bets':>5} {'0-stake':>7} {'staked':>9} {'pnl':>9} {'roi':>8} "
+        f"{'roi 90%CI':>19} {'maxDD':>7} {'avgCLV':>8} {'beat':>6}"
+    )
+    for s in [*report.strategies.values(), report.baseline]:
+        ci = s.roi_interval()
+        ci_s = f"[{ci[0]:+.1%},{ci[1]:+.1%}]" if ci else "n/a"
+        lines.append(
+            f"{s.name:<14} {s.n_bets:>5} {s.flagged_zero_stake:>7} {s.total_staked!s:>9} "
+            f"{s.pnl!s:>9} {_f(s.roi, True):>8} {ci_s:>19} {_f(s.max_drawdown, True):>7} "
+            f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
+            + ("  RUINED" if s.ruined else "")
+        )
+    a = report.arbs
+    lines.append("")
+    lines.append(
+        f"historical soft-book 1X2 arbs: {a.arbs}/{a.matches} matches, "
+        f"{a.alive_after_rounding} alive after rounding, best margin {_f(a.best_margin, True)}"
+    )
+    lines.append("")
+    lines.append("GATE (all required): " + ", ".join(REQUIRED_CHECKS))
+    for name, g in report.gates.items():
+        failed = [c for c in REQUIRED_CHECKS if not g.checks[c]]
+        verdict = "PASS" if g.passed else "FAIL"
+        extra = f" failed={failed}" if failed else ""
+        if report.synthetic:
+            extra += " (synthetic data: never trusted)"
+        lines.append(f"  {name:<14} {verdict}{extra}")
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="arbforge-backtest", description=__doc__)
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--csv", nargs="+", help="football-data.co.uk CSV files or directories")
+    src.add_argument("--synthetic", action="store_true", help="generate synthetic seasons")
+    parser.add_argument("--models", default="elo,poisson,dixon_coles,lightgbm")
+    parser.add_argument("--min-train-seasons", type=int, default=2)
+    parser.add_argument("--min-bets", type=int, default=100)
+    parser.add_argument("--record", action="store_true", help="append gate results to the DB")
+    parser.add_argument("--json", type=Path, help="also write the full report as JSON")
+    args = parser.parse_args(argv)
+    if args.synthetic and args.record:
+        parser.error("--record is not allowed with --synthetic")
+    settings = load_settings().arbforge
+
+    if args.synthetic:
+        tmp = Path(tempfile.mkdtemp(prefix="arbforge-synth-"))
+        paths = [
+            write_league(tmp / "E0.csv", div="E0", seed=1, teams=16),
+            write_league(tmp / "SP1.csv", div="SP1", seed=2, teams=16),
+        ]
+    else:
+        paths = _paths(args.csv)
+    loaded = load_csvs(paths)
+    print(
+        f"loaded {len(loaded.matches)} matches from {loaded.files} files "
+        f"(skipped rows: {loaded.skipped_rows})",
+        file=sys.stderr,
+    )
+    report = run_backtest(
+        loaded.matches,
+        settings,
+        models=[m.strip() for m in args.models.split(",") if m.strip()],
+        min_train_seasons=args.min_train_seasons,
+        min_bets=args.min_bets,
+        synthetic=args.synthetic,
+    )
+    print(render(report))
+    if args.json:
+        args.json.write_text(
+            json.dumps(
+                {
+                    name: {"passed": g.passed, "checks": g.checks, **g.details}
+                    for name, g in report.gates.items()
+                },
+                indent=2,
+                default=str,
+            )
+        )
+    if args.record:
+        conn = connect(settings.db_path)
+        try:
+            now = utc_now()
+            for gate in report.gates.values():
+                record_gate(conn, gate, now=now)
+        finally:
+            conn.close()
+        print(f"recorded {len(report.gates)} gate results to {settings.db_path}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

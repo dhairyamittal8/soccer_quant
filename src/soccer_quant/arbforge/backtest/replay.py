@@ -1,0 +1,292 @@
+"""Chronological paper-betting replay over historical odds.
+
+For each test-fold match, in kickoff order:
+
+1. The strategy's probabilities come from a walk-forward model, or from the
+   Pinnacle-consensus method the live scanner uses (`consensus_ev`).
+2. Only **soft books** are bettable (`history.SOFT_BOOKS`; Pinnacle is
+   reference only). The best pre-closing price is taken per outcome, and at
+   most one bet per match: the highest EV, if it clears `min_ev`.
+3. The stake uses the live sizing code (`sizing.size_ev_bet`) against the
+   *current* paper bankroll: 0.25 Kelly, 5% cap, step rounding, min bet.
+4. The bet is settled, and CLV is recorded two ways: `clv`, the EV at the
+   Pinnacle no-vig *closing* probability (`p_close * price - 1`, the standard
+   "did we beat the close" test), and `price_clv`, `price / same-book
+   closing price - 1` where that book's closing price exists.
+
+The naive betting baseline (`favourite_flat`) backs the Pinnacle favourite at
+the best soft price, flat 1% of bankroll on every match. A strategy that
+can't beat it isn't earning its complexity (ADR-0004's "honest baseline").
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+
+from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.models.history import SOFT_BOOKS, HistoricalMatch
+from soccer_quant.arbforge.models.walkforward import Probs, market_probs
+from soccer_quant.arbforge.scanner.ev import shin_devig
+from soccer_quant.arbforge.sizing import floor_to_step, size_arb, size_ev_bet
+from soccer_quant.pricing.expected_value import ExpectedValue
+from soccer_quant.risk.metrics import maximum_drawdown
+
+_ZERO = Decimal("0")
+
+
+@dataclass(frozen=True, slots=True)
+class BetRecord:
+    match_id: str
+    kickoff: datetime
+    outcome: int
+    book: str
+    price: Decimal
+    stake: Decimal
+    probability: float
+    expected_value: float
+    clv: float | None
+    price_clv: float | None
+    won: bool
+    pnl: Decimal
+    bankroll_after: Decimal
+
+
+@dataclass(slots=True)
+class StrategyResult:
+    name: str
+    starting_bankroll: Decimal
+    bets: list[BetRecord] = field(default_factory=list)
+    flagged_zero_stake: int = 0
+    """Matches whose best EV cleared the threshold but sized to $0 (below min bet)."""
+    ruined: bool = False
+
+    @property
+    def n_bets(self) -> int:
+        return len(self.bets)
+
+    @property
+    def total_staked(self) -> Decimal:
+        return sum((b.stake for b in self.bets), _ZERO)
+
+    @property
+    def pnl(self) -> Decimal:
+        return sum((b.pnl for b in self.bets), _ZERO)
+
+    @property
+    def roi(self) -> float | None:
+        staked = self.total_staked
+        return float(self.pnl / staked) if staked > 0 else None
+
+    @property
+    def final_bankroll(self) -> Decimal:
+        return self.bets[-1].bankroll_after if self.bets else self.starting_bankroll
+
+    @property
+    def equity_curve(self) -> list[Decimal]:
+        return [self.starting_bankroll, *(b.bankroll_after for b in self.bets)]
+
+    @property
+    def max_drawdown(self) -> float:
+        return maximum_drawdown([max(v, _ZERO) for v in self.equity_curve])
+
+    @property
+    def avg_clv(self) -> float | None:
+        values = [b.clv for b in self.bets if b.clv is not None]
+        return sum(values) / len(values) if values else None
+
+    @property
+    def clv_beat_rate(self) -> float | None:
+        values = [b.clv for b in self.bets if b.clv is not None]
+        return sum(v > 0 for v in values) / len(values) if values else None
+
+    def roi_interval(
+        self, *, reps: int = 2000, seed: int = 0, level: float = 0.90
+    ) -> tuple[float, float] | None:
+        """Percentile bootstrap interval for ROI, resampling bets."""
+        if self.n_bets < 2:
+            return None
+        rng = random.Random(seed)
+        pnl = [float(b.pnl) for b in self.bets]
+        stake = [float(b.stake) for b in self.bets]
+        n = len(pnl)
+        rois = []
+        for _ in range(reps):
+            idx = [rng.randrange(n) for _ in range(n)]
+            s = sum(stake[i] for i in idx)
+            rois.append(sum(pnl[i] for i in idx) / s if s else 0.0)
+        rois.sort()
+        lo = rois[int((1 - level) / 2 * reps)]
+        hi = rois[min(reps - 1, int((1 + level) / 2 * reps))]
+        return lo, hi
+
+    def summary(self) -> dict[str, object]:
+        ci = self.roi_interval()
+        return {
+            "strategy": self.name,
+            "n_bets": self.n_bets,
+            "flagged_zero_stake": self.flagged_zero_stake,
+            "total_staked": str(self.total_staked),
+            "pnl": str(self.pnl),
+            "roi": self.roi,
+            "roi_90ci": list(ci) if ci else None,
+            "final_bankroll": str(self.final_bankroll),
+            "max_drawdown": self.max_drawdown,
+            "avg_clv": self.avg_clv,
+            "clv_beat_rate": self.clv_beat_rate,
+            "ruined": self.ruined,
+        }
+
+
+def best_soft_prices(match: HistoricalMatch) -> list[tuple[Decimal, str] | None]:
+    """Best pre-closing soft-book price and book per outcome (H, D, A)."""
+    out: list[tuple[Decimal, str] | None] = []
+    for i in range(3):
+        offers = [(t[i], book) for book, t in match.pre_1x2.items() if book in SOFT_BOOKS]
+        out.append(max(offers) if offers else None)
+    return out
+
+
+def _settle(
+    result: StrategyResult,
+    match: HistoricalMatch,
+    outcome: int,
+    price: Decimal,
+    book: str,
+    stake: Decimal,
+    probability: float,
+    ev: float,
+    bankroll: Decimal,
+) -> Decimal:
+    won = match.outcome_index == outcome
+    pnl = stake * (price - 1) if won else -stake
+    bankroll += pnl
+    close = market_probs(match, closing=True)
+    same_book_close = match.close_1x2.get(book)
+    result.bets.append(
+        BetRecord(
+            match_id=match.match_id,
+            kickoff=match.kickoff,
+            outcome=outcome,
+            book=book,
+            price=price,
+            stake=stake,
+            probability=probability,
+            expected_value=ev,
+            clv=close[outcome] * float(price) - 1 if close else None,
+            price_clv=float(price / same_book_close[outcome] - 1) if same_book_close else None,
+            won=won,
+            pnl=pnl,
+            bankroll_after=bankroll,
+        )
+    )
+    return bankroll
+
+
+def replay_strategy(
+    name: str,
+    matches: Sequence[HistoricalMatch],
+    probabilities: Callable[[HistoricalMatch], Probs | None],
+    settings: ArbForgeSettings,
+) -> StrategyResult:
+    result = StrategyResult(name=name, starting_bankroll=settings.bankroll)
+    bankroll = settings.bankroll
+    for match in sorted(matches, key=lambda m: (m.kickoff, m.match_id)):
+        if bankroll < settings.min_bet:
+            result.ruined = True
+            break
+        probs = probabilities(match)
+        best = best_soft_prices(match)
+        if probs is None or any(b is None for b in best):
+            continue
+        candidates = []
+        for i, offer in enumerate(best):
+            assert offer is not None
+            price, book = offer
+            candidates.append((probs[i] * float(price) - 1.0, i, price, book))
+        ev, outcome, price, book = max(candidates)
+        if ev < settings.min_ev:
+            continue
+        book_triple = match.pre_1x2[book]
+        market_p = shin_devig(book_triple)[outcome]
+        evaluation = ExpectedValue(
+            model_probability=probs[outcome],
+            market_probability=market_p,
+            price=price,
+            expected_value=ev,
+            edge=probs[outcome] - market_p,
+        )
+        decision = size_ev_bet(evaluation, settings.model_copy(update={"bankroll": bankroll}))
+        if decision.stake <= 0:
+            result.flagged_zero_stake += 1
+            continue
+        bankroll = _settle(
+            result, match, outcome, price, book, decision.stake, probs[outcome], ev, bankroll
+        )
+    return result
+
+
+def replay_favourite_flat(
+    matches: Sequence[HistoricalMatch],
+    settings: ArbForgeSettings,
+    *,
+    flat_fraction: Decimal = Decimal("0.01"),
+) -> StrategyResult:
+    """Naive baseline: back the Pinnacle favourite at the best soft price,
+    with a flat stake of 1% of the current bankroll (floored at the min bet)."""
+    result = StrategyResult(name="favourite_flat", starting_bankroll=settings.bankroll)
+    bankroll = settings.bankroll
+    for match in sorted(matches, key=lambda m: (m.kickoff, m.match_id)):
+        if bankroll < settings.min_bet:
+            result.ruined = True
+            break
+        probs = market_probs(match)
+        best = best_soft_prices(match)
+        if probs is None or any(b is None for b in best):
+            continue
+        outcome = max(range(3), key=lambda i: probs[i])
+        offer = best[outcome]
+        assert offer is not None
+        price, book = offer
+        stake = max(floor_to_step(flat_fraction * bankroll, settings.stake_step), settings.min_bet)
+        bankroll = _settle(
+            result,
+            match,
+            outcome,
+            price,
+            book,
+            stake,
+            probs[outcome],
+            probs[outcome] * float(price) - 1,
+            bankroll,
+        )
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class ArbScan:
+    matches: int
+    arbs: int
+    alive_after_rounding: int
+    best_margin: float | None
+
+
+def historical_arbs(matches: Sequence[HistoricalMatch], settings: ArbForgeSettings) -> ArbScan:
+    """How often pre-closing soft-book 1X2 prices crossed into an arb, and how
+    many of those survive $-rounding on the configured bankroll."""
+    arbs = alive = 0
+    best: float | None = None
+    for m in matches:
+        offers = best_soft_prices(m)
+        if any(o is None for o in offers):
+            continue
+        prices = [o[0] for o in offers if o is not None]
+        sizing = size_arb(prices, settings)
+        if sizing.implied_sum < 1 and sizing.theoretical_margin >= settings.min_arb_margin:
+            arbs += 1
+            alive += int(sizing.alive)
+            best = max(best or 0.0, sizing.theoretical_margin)
+    return ArbScan(matches=len(matches), arbs=arbs, alive_after_rounding=alive, best_margin=best)

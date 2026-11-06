@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from soccer_quant.arbforge import db
+from soccer_quant.arbforge.__main__ import EV_METHOD_NAME, gate_passed
+from soccer_quant.arbforge.backtest import (
+    CONSENSUS_EV,
+    REQUIRED_CHECKS,
+    GateResult,
+    StrategyResult,
+    evaluate_gate,
+    historical_arbs,
+    record_gate,
+    replay_favourite_flat,
+    replay_strategy,
+    run_backtest,
+)
+from soccer_quant.arbforge.backtest.__main__ import main
+from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.models import HistoricalMatch, load_csvs
+from soccer_quant.arbforge.models.report import Metrics, ModelReport
+from soccer_quant.arbforge.models.synthetic import write_league
+
+D = Decimal
+S = ArbForgeSettings()
+T0 = datetime(2023, 8, 1, 14, tzinfo=UTC)
+
+
+def hm(
+    i: int,
+    hg: int,
+    ag: int,
+    soft: tuple[str, str, str] = ("2.50", "3.40", "3.00"),
+    ps: tuple[str, str, str] = ("2.30", "3.40", "3.30"),
+    psc: tuple[str, str, str] | None = ("2.20", "3.50", "3.50"),
+) -> HistoricalMatch:
+    t = tuple(D(x) for x in soft)
+    p = tuple(D(x) for x in ps)
+    close = {"ps": tuple(D(x) for x in psc)} if psc else {}
+    return HistoricalMatch(
+        league="E0",
+        season=2023,
+        kickoff=T0 + timedelta(days=i),
+        home=f"H{i}",
+        away=f"A{i}",
+        home_goals=hg,
+        away_goals=ag,
+        pre_1x2={"b365": t, "ps": p},  # type: ignore[dict-item]
+        close_1x2={"b365": t, **close},  # type: ignore[dict-item]
+    )
+
+
+class TestReplay:
+    def test_bets_highest_ev_outcome_and_settles(self) -> None:
+        m = hm(0, 2, 0)
+        r = replay_strategy("x", [m], lambda _: (0.50, 0.25, 0.25), S)
+        (bet,) = r.bets
+        assert bet.outcome == 0
+        assert bet.price == D("2.50")
+        assert bet.book == "b365"
+        # f* = 0.25/1.5; quarter Kelly = $4.17 -> floored to $4.00
+        assert bet.stake == D("4.00")
+        assert bet.won
+        assert bet.pnl == D("6.0000")
+        assert r.final_bankroll == D("106.0000")
+        # CLV vs Pinnacle no-vig close at the bet price is positive here.
+        assert bet.clv is not None
+        assert bet.clv > 0
+        assert bet.price_clv == pytest.approx(0.0)
+        assert r.roi == pytest.approx(1.5)
+
+    def test_pinnacle_is_never_the_bet_book(self) -> None:
+        m = hm(0, 2, 0, soft=("1.50", "3.00", "5.00"), ps=("9.00", "9.00", "9.00"))
+        r = replay_strategy("x", [m], lambda _: (0.80, 0.10, 0.10), S)
+        assert all(b.book != "ps" for b in r.bets)
+
+    def test_no_bet_below_threshold_and_zero_stake_counted(self) -> None:
+        none = replay_strategy("x", [hm(0, 1, 0)], lambda _: (0.39, 0.28, 0.31), S)
+        assert none.n_bets == 0
+        assert none.flagged_zero_stake == 0
+        tiny = replay_strategy("x", [hm(0, 1, 0)], lambda _: (0.41, 0.28, 0.31), S)
+        assert tiny.n_bets == 0
+        assert tiny.flagged_zero_stake == 1
+
+    def test_missing_probability_or_prices_skip(self) -> None:
+        m = hm(0, 1, 0)
+        assert replay_strategy("x", [m], lambda _: None, S).n_bets == 0
+        bare = HistoricalMatch("E0", 2023, T0, "a", "b", 1, 0)
+        assert replay_strategy("x", [bare], lambda _: (0.9, 0.05, 0.05), S).n_bets == 0
+
+    def test_ruin_stops_betting(self) -> None:
+        # Full Kelly, no cap: f* = (0.9*2.5-1)/1.5 = 0.83 -> $1.66 -> floored $1.50.
+        settings = ArbForgeSettings(bankroll=D("2.00"), max_bet_fraction=1.0, kelly_fraction=1.0)
+        ms = [hm(i, 0, 2) for i in range(5)]
+        r = replay_strategy("x", ms, lambda _: (0.9, 0.05, 0.05), settings)
+        assert r.ruined
+        assert r.n_bets == 1
+        assert r.final_bankroll == D("0.50")
+        assert r.max_drawdown == pytest.approx(0.75)
+
+    def test_summary_and_bootstrap(self) -> None:
+        ms = [hm(i, 2 if i % 2 else 0, 1) for i in range(30)]
+        r = replay_strategy("x", ms, lambda _: (0.50, 0.25, 0.25), S)
+        ci = r.roi_interval(reps=500)
+        assert ci is not None
+        assert ci[0] <= (r.roi or 0) <= ci[1]
+        s = r.summary()
+        assert s["n_bets"] == 30
+        assert StrategyResult("e", D(100)).roi_interval() is None
+        assert StrategyResult("e", D(100)).summary()["roi"] is None
+
+    def test_favourite_flat_baseline(self) -> None:
+        ms = [hm(i, 1, 0) for i in range(3)]
+        r = replay_favourite_flat(ms, S)
+        assert r.n_bets == 3
+        assert all(b.outcome == 0 and b.stake == D("1.00") for b in r.bets)
+        ruined = replay_favourite_flat(
+            [hm(i, 0, 1) for i in range(3)], ArbForgeSettings(bankroll=D("1.00"))
+        )
+        assert ruined.ruined
+
+    def test_historical_arbs(self) -> None:
+        arb = hm(0, 1, 0, soft=("2.30", "4.20", "4.00"))
+        normal = hm(1, 1, 0)
+        scan = historical_arbs([arb, normal], S)
+        assert (scan.matches, scan.arbs, scan.alive_after_rounding) == (2, 1, 1)
+        assert scan.best_margin == pytest.approx(1 / (1 / 2.3 + 1 / 4.2 + 1 / 4.0) - 1)
+
+
+def metrics(ll: float) -> Metrics:
+    return Metrics(n=100, log_loss=ll, brier=0.6, rps=0.2, accuracy=0.5, ece=0.02, calibration=())
+
+
+def reports(model_ll: dict[int, float], const_ll: dict[int, float]) -> dict[str, ModelReport]:
+    def rep(name: str, by: dict[int, float]) -> ModelReport:
+        return ModelReport(
+            name, metrics(sum(by.values()) / len(by)), {f: metrics(v) for f, v in by.items()}
+        )
+
+    return {
+        "m": rep("m", model_ll),
+        "constant": rep("constant", const_ll),
+        "market": rep("market", {f: v - 0.05 for f, v in const_ll.items()}),
+    }
+
+
+def strategy(n: int, pnl_each: str, clv: float) -> StrategyResult:
+    from soccer_quant.arbforge.backtest import BetRecord
+
+    r = StrategyResult("m", D(100))
+    bank = D(100)
+    for i in range(n):
+        bank += D(pnl_each)
+        r.bets.append(
+            BetRecord(
+                f"m{i}", T0, 0, "b365", D("2"), D("1"), 0.5, 0.0, clv, None, True, D(pnl_each), bank
+            )
+        )
+    return r
+
+
+class TestGate:
+    def test_all_checks_pass(self) -> None:
+        g = evaluate_gate(
+            "m",
+            reports({1: 1.00, 2: 1.00, 3: 1.10}, {1: 1.05, 2: 1.05, 3: 1.05}),
+            strategy(120, "0.10", 0.02),
+            strategy(120, "0.01", -0.01),
+        )
+        assert g.passed
+        assert all(g.checks[c] for c in REQUIRED_CHECKS)
+        assert g.details["beats_market_log_loss"] is False
+
+    @pytest.mark.parametrize(
+        ("model_ll", "n", "pnl", "clv", "failing"),
+        [
+            ({1: 1.10, 2: 1.10}, 120, "0.10", 0.02, "beats_constant_log_loss"),
+            ({1: 0.80, 2: 1.06}, 120, "0.10", 0.02, "beats_constant_majority_folds"),
+            ({1: 1.00, 2: 1.00}, 50, "0.10", 0.02, "enough_bets"),
+            ({1: 1.00, 2: 1.00}, 120, "0.10", -0.01, "positive_clv"),
+            ({1: 1.00, 2: 1.00}, 120, "-0.10", 0.02, "beats_naive_betting_roi"),
+        ],
+    )
+    def test_each_check_can_fail(
+        self, model_ll: dict[int, float], n: int, pnl: str, clv: float, failing: str
+    ) -> None:
+        g = evaluate_gate(
+            "m",
+            reports(model_ll, dict.fromkeys(model_ll, 1.05)),
+            strategy(n, pnl, clv),
+            strategy(120, "0.01", -0.01),
+        )
+        assert not g.passed
+        assert not g.checks[failing]
+
+    def test_synthetic_never_passes_and_is_never_recorded(self) -> None:
+        g = evaluate_gate(
+            "m",
+            reports({1: 1.0, 2: 1.0}, {1: 1.05, 2: 1.05}),
+            strategy(120, "0.10", 0.02),
+            strategy(120, "0.01", -0.01),
+            synthetic=True,
+        )
+        assert not g.passed
+        conn = db.connect(":memory:")
+        with pytest.raises(ValueError, match="synthetic"):
+            record_gate(conn, g, now=T0)
+
+    def test_record_gate_feeds_scanner_trust(self) -> None:
+        conn = db.connect(":memory:")
+        g = GateResult(model=CONSENSUS_EV, passed=True, checks={}, details={"x": 1})
+        record_gate(conn, g, now=T0)
+        assert CONSENSUS_EV == EV_METHOD_NAME
+        assert gate_passed(conn, EV_METHOD_NAME)
+        row = conn.execute("SELECT report_json FROM model_gate_results").fetchone()
+        assert json.loads(row["report_json"])["x"] == 1
+
+
+@pytest.fixture(scope="module")
+def csv_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    d = tmp_path_factory.mktemp("fd")
+    write_league(d / "E0.csv", seasons=4, teams=12, seed=5)
+    return d
+
+
+class TestRunBacktest:
+    def test_end_to_end(self, csv_dir: Path) -> None:
+        matches = load_csvs(sorted(csv_dir.glob("*.csv"))).matches
+        report = run_backtest(matches, S, models=["elo"], min_bets=10, synthetic=True)
+        assert set(report.model_reports) == {"constant", "market", "elo"}
+        assert set(report.strategies) == {"elo", CONSENSUS_EV}
+        assert set(report.gates) == {"elo", CONSENSUS_EV}
+        assert not any(g.passed for g in report.gates.values())  # synthetic
+        assert report.baseline.name == "favourite_flat"
+        assert report.arbs.matches == len(report.walk_forward.rows)
+        for s in report.strategies.values():
+            assert all(b.stake <= S.max_stake for b in s.bets)
+
+
+class TestCli:
+    def test_synthetic_refuses_record(self) -> None:
+        with pytest.raises(SystemExit):
+            main(["--synthetic", "--record"])
+
+    def test_csv_run_records_gates_and_writes_json(
+        self,
+        csv_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        dbp = tmp_path / "af.sqlite3"
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(dbp))
+        out_json = tmp_path / "report.json"
+        assert (
+            main(["--csv", str(csv_dir), "--models", "elo", "--record", "--json", str(out_json)])
+            == 0
+        )
+        out = capsys.readouterr().out
+        assert "GATE" in out
+        assert "favourite_flat" in out
+        conn = sqlite3.connect(dbp)
+        names = {r[0] for r in conn.execute("SELECT model_name FROM model_gate_results")}
+        assert names == {"elo", CONSENSUS_EV}
+        assert set(json.loads(out_json.read_text())) == {"elo", CONSENSUS_EV}
+
+    def test_synthetic_run_prints_warning(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert main(["--synthetic", "--models", "elo"]) == 0
+        out = capsys.readouterr().out
+        assert "SYNTHETIC DATA" in out
+        assert "never trusted" in out
