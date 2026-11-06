@@ -22,7 +22,7 @@ import json
 import sqlite3
 import sys
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime
 from pathlib import Path
 
 from soccer_quant.arbforge.config import ArbForgeSettings
@@ -60,8 +60,10 @@ def _print_report(report: SweepReport) -> None:
         print("STOPPED: credit reserve reached", file=sys.stderr)
 
 
-def _plan(conn: sqlite3.Connection, settings: ArbForgeSettings) -> FetchPlan:
-    now = utc_now()
+def _plan(
+    conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime | None = None
+) -> FetchPlan:
+    now = now or utc_now()
     return plan_fetches(
         kickoffs_from_db(conn, now=now),
         now=now,
@@ -96,7 +98,7 @@ def _events(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeS
 def _due(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
     """Run planned fetches that are due now (call from cron every ~5 minutes)."""
     now = utc_now()
-    due = due_fetches(conn, _plan(conn, settings), now=now, tolerance=timedelta(minutes=10))
+    due = due_fetches(conn, _plan(conn, settings, now=now), now=now)
     for fetch in due:
         report = odds_sweep(
             client, conn, settings.model_copy(update={"sports": (fetch.sport_key,)})

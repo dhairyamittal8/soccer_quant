@@ -67,17 +67,29 @@ def test_due_runs_once(tmp_path: Path) -> None:
     plan = plan_fetches({"soccer_epl": [ko(6)]}, now=NOW, settings=S, credits_remaining=None)
     closing = next(f for f in plan.fetches if f.kind == "closing")
     at = closing.at + timedelta(minutes=1)
-    due = due_fetches(conn, plan, now=at, tolerance=timedelta(minutes=10))
-    assert closing in due
+    assert closing in due_fetches(conn, plan, now=at)
     mark_ran(conn, closing, now=at)
-    assert closing not in due_fetches(conn, plan, now=at, tolerance=timedelta(minutes=10))
-    # Far past its time: not due any more (missed, not run late).
-    assert (
-        due_fetches(
-            conn, plan, now=closing.at + timedelta(hours=1), tolerance=timedelta(minutes=10)
-        )
-        == []
-    )
+    assert closing not in due_fetches(conn, plan, now=at)
+    # Past its deadline (kickoff): skipped, never run late.
+    other = plan_fetches({"soccer_epl": [ko(6)]}, now=NOW, settings=S, credits_remaining=None)
+    conn2 = db.connect(tmp_path / "y.sqlite3")
+    assert due_fetches(conn2, other, now=ko(6) + timedelta(minutes=1)) == []
+
+
+def test_late_prematch_runs_once_across_ticks(tmp_path: Path) -> None:
+    """Regression: a prematch sweep whose ideal time has passed (kickoff < 6h
+    away) must run once and not be re-planned on every cron tick."""
+    conn = db.connect(tmp_path / "x.sqlite3")
+    kickoffs = {"soccer_epl": [ko(3)]}
+    runs = 0
+    for minute in range(0, 60, 5):  # an hour of 5-minute cron ticks
+        now = NOW + timedelta(minutes=minute)
+        plan = plan_fetches(kickoffs, now=now, settings=S, credits_remaining=None)
+        for f in due_fetches(conn, plan, now=now):
+            assert f.kind == "prematch"
+            mark_ran(conn, f, now=now)
+            runs += 1
+    assert runs == 1
 
 
 def test_db_helpers(tmp_path: Path) -> None:

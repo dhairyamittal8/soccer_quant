@@ -32,6 +32,9 @@ class PlannedFetch:
     kind: str
     """'closing' or 'prematch'."""
     credits: int
+    deadline: datetime
+    """Past this, the fetch is pointless and is skipped (kickoff for a closing
+    sweep, the first closing sweep for a prematch one)."""
 
 
 @dataclass(slots=True)
@@ -75,14 +78,15 @@ def plan_fetches(
         if not upcoming:
             continue
         for start in _clusters(upcoming, cluster_gap):
-            at = start - closing_lead
-            if at > now:
-                closing.append(PlannedFetch(at, sport, "closing", cost))
+            closing.append(PlannedFetch(start - closing_lead, sport, "closing", cost, start))
         days = sorted({k.date() for k in upcoming})
         for day in days:
             first = min(k for k in upcoming if k.date() == day)
-            at = max(now, first - prematch_lead)
-            prematch.append(PlannedFetch(at, sport, "prematch", cost))
+            # Deterministic time (never "now"): the run-once key must be stable
+            # across cron ticks, or a late prematch sweep would repeat every tick.
+            prematch.append(
+                PlannedFetch(first - prematch_lead, sport, "prematch", cost, first - closing_lead)
+            )
 
     plan = FetchPlan()
     budget = None if credits_remaining is None else credits_remaining - settings.min_credits_reserve
@@ -115,10 +119,10 @@ def last_credits_remaining(conn: sqlite3.Connection) -> int | None:
     return None if row is None else int(row["credits_remaining"])
 
 
-def due_fetches(
-    conn: sqlite3.Connection, plan: FetchPlan, *, now: datetime, tolerance: timedelta
-) -> list[PlannedFetch]:
-    """Planned fetches with `now - tolerance < at <= now` that haven't run yet."""
+def due_fetches(conn: sqlite3.Connection, plan: FetchPlan, *, now: datetime) -> list[PlannedFetch]:
+    """Planned fetches with `at <= now < deadline` that haven't run yet. A
+    missed fetch is caught up on the next tick, as long as it's still useful,
+    and runs exactly once (keyed by its deterministic planned time)."""
     done = {
         (r["sport_key"], r["kind"], r["planned_at"])
         for r in conn.execute("SELECT sport_key, kind, planned_at FROM planned_runs")
@@ -126,7 +130,7 @@ def due_fetches(
     return [
         f
         for f in plan.fetches
-        if now - tolerance < f.at <= now and (f.sport_key, f.kind, to_iso(f.at)) not in done
+        if f.at <= now < f.deadline and (f.sport_key, f.kind, to_iso(f.at)) not in done
     ]
 
 

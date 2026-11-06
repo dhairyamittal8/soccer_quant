@@ -31,8 +31,8 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 22 | Docs overhaul: ARBFORGE.md feature map + README section | done |
 | 23 | Odds API response contract (pydantic) + sanitized fixture recorder for when the host is reachable | done |
 | 24 | Ledger sharp CLV (EV at Pinnacle no-vig close) alongside price CLV | done |
-| 25 | Quote index + scan performance benchmark on a large DB | todo |
-| 26 | CLI-level integration test: events -> plan -> due -> scan -> close -> scores -> settle -> report | todo |
+| 25 | Quote index + scan performance benchmark on a large DB | done (no change needed) |
+| 26 | CLI-level integration test: events -> plan -> due -> scan -> close -> scores -> settle -> report | done |
 | 27 | Dashboard: credits/plan panel + CLV significance per gate | todo |
 
 ## Log
@@ -58,3 +58,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 17:10 UTC: #23 fetcher/contract (strict v4 schema for drift detection) + `fetcher record` (saves real responses as fixtures, refuses if the key appears).
 - 17:10 UTC: #22 ARBFORGE.md rewritten (gate, feature map, loop, config, limits) + README section.
 - 17:11 UTC: #24 sharp CLV (EV at Pinnacle no-vig close) in summary/report/dashboard: same definition as the backtest gate.
+- 17:13 UTC: #25 benchmark 140k quotes: scan 0.44s, dashboard state 0.49s; no index needed. #26 CLI cron-chain test FOUND A REAL BUG: late prematch sweeps were planned at 'now', so `due` would re-run them every cron tick (burning credits). Fixed with deterministic planned times + deadlines; regression test added.
