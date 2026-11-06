@@ -180,12 +180,35 @@ class TestReviewRound2Evasions:
             "integrations/nautilus/x.py",
             "import importlib\nimportlib.import_module('a' + 'b')\n",
         )
-        assert any("non-literal" in r for r in reasons(src))
+        assert any("can't see" in r for r in reasons(src))
 
     def test_allowed_attribute_access_still_clean(self, src: Path) -> None:
         plant(
             src,
             "integrations/nautilus/x.py",
             "import nautilus_trader.model as m\nv = m.identifiers.Venue\n",
+        )
+        assert reasons(src) == []
+
+
+class TestReviewRound3Evasions:
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "exec('import nautilus_trader.live')\n",
+            "import importlib\ngetattr(importlib, 'import_module')('sportsbet.execution')\n",
+            "import importlib\nim = importlib.import_module\nim('nautilus_trader.live')\n",
+            "import builtins\nbuiltins.__dict__['__import__']('nautilus_trader.live')\n",
+        ],
+    )
+    def test_hidden_importers_rejected(self, src: Path, source: str) -> None:
+        plant(src, "integrations/nautilus/x.py", source)
+        assert any("can't see" in r for r in reasons(src))
+
+    def test_own_method_named_like_a_stdlib_importer_is_fine(self, src: Path) -> None:
+        plant(
+            src,
+            "arbforge/x.py",
+            "class R:\n    def resolve_name(self, n): return n\nR().resolve_name(input())\n",
         )
         assert reasons(src) == []

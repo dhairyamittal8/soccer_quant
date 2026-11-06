@@ -18,7 +18,9 @@ Static `import`/`from` statements are checked, as well as dynamic imports
 (`importlib.import_module`, `__import__` including `fromlist`,
 `pkgutil.resolve_name`, `runpy.run_module`, under any alias) and attribute
 access on an imported module (`nt.live`, `getattr(nt, "live")`). A dynamic
-import whose name isn't a string literal can't be checked and is rejected.
+import whose name isn't a string literal can't be checked and is rejected,
+as is any `exec`/`eval`/`compile` call and any reference to
+`import_module`/`__import__` that isn't a direct call.
 """
 
 from __future__ import annotations
@@ -69,9 +71,19 @@ def _under(module: str, package: str) -> bool:
     return module == package or module.startswith(package + ".")
 
 
-DYNAMIC_IMPORTERS = frozenset(
-    {"import_module", "__import__", "resolve_name", "run_module", "find_spec", "_gcd_import"}
-)
+GENERIC_IMPORTERS = frozenset({"import_module", "__import__"})
+"""Checked wherever they're called (names this specific are never innocent)."""
+STDLIB_IMPORTERS = {
+    "resolve_name": ("pkgutil",),
+    "run_module": ("runpy",),
+    "_gcd_import": ("importlib",),
+}
+"""Checked only when called from these stdlib modules, so a project method
+that happens to share the name isn't flagged. (`find_spec` only locates a
+module without running it, so it isn't an importer.)"""
+DYNAMIC_IMPORTERS = GENERIC_IMPORTERS | frozenset(STDLIB_IMPORTERS)
+CODE_EXECUTORS = frozenset({"exec", "eval", "compile"})
+"""Builtins that can run an import the checker can't see: always rejected."""
 UNCHECKABLE = "<non-literal>"
 """Pseudo-module for a dynamic import whose name isn't a string literal."""
 
@@ -85,11 +97,28 @@ def _keyword(call: ast.Call, name: str) -> ast.expr | None:
 
 
 def _call_name(func: ast.expr, aliases: dict[str, str]) -> str | None:
+    """The importer a call invokes, or None. Generic importers match by name;
+    stdlib ones only when reached through their own module."""
     if isinstance(func, ast.Attribute):
-        return func.attr
-    if isinstance(func, ast.Name):
+        name, base = func.attr, _module_of(func.value, aliases)
+    elif isinstance(func, ast.Name):
         target = aliases.get(func.id, func.id)
-        return target.rsplit(".", 1)[-1]
+        base, _, name = target.rpartition(".")
+    else:
+        return None
+    if name in GENERIC_IMPORTERS:
+        return name
+    if name in STDLIB_IMPORTERS and base in STDLIB_IMPORTERS[name]:
+        return name
+    return None
+
+
+def _module_of(node: ast.expr, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        base = _module_of(node.value, aliases)
+        return f"{base}.{node.attr}" if base else None
     return None
 
 
@@ -157,7 +186,33 @@ def imported_modules(tree: ast.Module) -> Iterator[tuple[int, str]]:
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             for alias in node.names:
                 aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     for node in ast.walk(tree):
+        # A generic importer referenced but not called directly (`im =
+        # importlib.import_module`, `getattr(importlib, "import_module")`,
+        # `builtins.__dict__["__import__"]`) hides its target: uncheckable.
+        direct = node.id if isinstance(node, ast.Name) else None
+        if isinstance(node, ast.Attribute):
+            direct = node.attr
+        if direct in GENERIC_IMPORTERS and id(node) not in called:
+            yield getattr(node, "lineno", 0), UNCHECKABLE
+        # Looked up by string: always hidden, called or not.
+        indirect = _literal(node.slice) if isinstance(node, ast.Subscript) else None
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+        ):
+            indirect = _literal(node.args[1])
+        if indirect in GENERIC_IMPORTERS:
+            yield getattr(node, "lineno", 0), UNCHECKABLE
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in CODE_EXECUTORS
+        ):
+            yield node.lineno, UNCHECKABLE
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name
@@ -192,7 +247,7 @@ def check_file(path: Path, source_root: Path) -> list[Violation]:
     placed: set[tuple[int, str]] = set()
     for line, module in imported_modules(tree):
         if module == UNCHECKABLE:
-            add(line, module, "dynamic import with a non-literal name can't be checked: banned")
+            add(line, module, "dynamic import or code execution the checker can't see: banned")
             continue
         for rule in RULES:
             if not _under(module, rule.package):
