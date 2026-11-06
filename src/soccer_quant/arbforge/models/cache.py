@@ -54,6 +54,14 @@ def _code_fingerprint() -> str:
     return h.hexdigest()
 
 
+def code_fingerprint() -> str:
+    return _code_fingerprint()
+
+
+def data_fingerprint(matches: Sequence[HistoricalMatch]) -> str:
+    return _data_fingerprint(matches)
+
+
 def _data_fingerprint(matches: Sequence[HistoricalMatch]) -> str:
     h = hashlib.sha256()
     for m in sorted(matches, key=lambda m: (m.kickoff, m.match_id)):

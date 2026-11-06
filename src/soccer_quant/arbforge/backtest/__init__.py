@@ -58,9 +58,23 @@ class BacktestReport:
     totals_reports: dict[str, ModelReport] = field(default_factory=dict)
     totals_strategies: dict[str, StrategyResult] = field(default_factory=dict)
     totals_baseline: StrategyResult | None = None
+    trials: int = 0
+    """Bonferroni trial count used by the gate (this run + earlier versions)."""
     softness: list[BookSoftness] = field(default_factory=list)
     line_shopping: dict[str, float | None] = field(default_factory=dict)
     """Per 1X2 strategy: mean price gain over the median soft book."""
+
+
+def strategy_names(models: Sequence[str], totals_models: Sequence[str]) -> list[str]:
+    """Every strategy a run evaluates (each is one Bonferroni trial)."""
+    names = [*models, CONSENSUS_EV]
+    if totals_models:
+        names += [f"totals_{m}" for m in totals_models] + ["totals_consensus_ev"]
+    return names
+
+
+def strategy_count(models: Sequence[str], totals_models: Sequence[str]) -> int:
+    return len(strategy_names(models, totals_models))
 
 
 def run_backtest(
@@ -81,7 +95,10 @@ def run_backtest(
     on_block: Callable[[int, int], None] | None = None,
     totals_models: Sequence[str] = ("poisson", "dixon_coles"),
     cache_dir: Path | None = None,
+    prior_trials: int = 0,
 ) -> BacktestReport:
+    """`prior_trials`: distinct strategy/code versions evaluated in earlier
+    runs (see `trials.prior_trials`), added to this run's Bonferroni count."""
     names = list(dict.fromkeys([*BASELINES, *models]))
     extra = None
     if any(n.startswith(sportsbet.PREFIX) for n in names):
@@ -114,7 +131,7 @@ def run_backtest(
     baseline = replay_favourite_flat(test_matches, settings)
     strategies: dict[str, StrategyResult] = {}
     gates: dict[str, GateResult] = {}
-    trials = (len(models) + 1) + (len(totals_models) + 1 if totals_models else 0)
+    trials = prior_trials + strategy_count(models, totals_models)
     for model in [*models, CONSENSUS_EV]:
         prob_key = "market" if model == CONSENSUS_EV else model
         strategies[model] = replay_strategy(model, test_matches, source(prob_key), settings)
@@ -134,6 +151,7 @@ def run_backtest(
         matches, settings, totals_models, min_train_seasons, min_bets, synthetic, gates, trials
     )
     return BacktestReport(
+        trials=trials,
         totals_reports=totals_reports,
         totals_strategies=totals_strategies,
         totals_baseline=totals_baseline,
@@ -211,4 +229,5 @@ __all__ = [
     "replay_favourite_flat",
     "replay_strategy",
     "run_backtest",
+    "strategy_names",
 ]

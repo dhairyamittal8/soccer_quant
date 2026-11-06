@@ -18,7 +18,7 @@ actionable:
 | `beats_constant_majority_folds` | …on most seasons, not one lucky season |
 | `enough_bets` | At least 100 paper bets in the replay |
 | `positive_clv` | Mean closing-line value against Pinnacle's no-vig close is > 0 |
-| `clv_significant` | …and significant at α / (number of strategies tested), Bonferroni |
+| `clv_significant` | …and significant at α / trials (Bonferroni). Trials = this run's strategies plus every distinct strategy/code version any earlier real-data run evaluated (`backtest_trials`, append-only) |
 | `beats_naive_betting_roi` | ROI above "flat-stake the Pinnacle favourite at the best price" |
 
 Synthetic data can never pass or be recorded. The backtest report also

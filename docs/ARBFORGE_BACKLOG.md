@@ -38,6 +38,8 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 29 | Line-shopping value: mean best price vs median soft book per strategy | done |
 | 30 | Final holdout season (`--holdout-season`): excluded from development runs | done |
 | 31 | Second independent review round (fetcher, db, models, dashboard, integrations) | done |
+| 32 | Persistent Bonferroni trial ledger across runs (`backtest_trials`) | done |
+| 33 | `arbforge doctor`: one-command readiness check (key set, schema, network hosts, data, gate, credits) | todo |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -69,3 +71,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 18:12 UTC: #30 `--holdout-season Y` withholds seasons >= Y (and refuses --record), so the final season is evaluated once.
 - 18:27 UTC: #31 review round 2 found 6 confirmed bugs, all fixed with regression tests: (1) boundary checker missed `from nautilus_trader import live` in tests/ (dedupe hid it) plus dynamic forms (`__import__` fromlist, relative `import_module`, aliases, `pkgutil.resolve_name`, `runpy`, `getattr`); non-literal dynamic imports are now rejected; (2) 2019-20 Covid-restart matches labelled season 2020 -> seasons from each league's calendar (summer break >= 35 days); (3) a price change with unchanged `last_update` was dropped -> schema v3, price in the quote key (table rebuilt, ids kept); (4) credit reserve: fresh process ignored the DB's remaining credits, guard ignored the next call's cost, `record` didn't log its spend; (5) httpx INFO logs would print the key URL -> capped at WARNING; (6) dashboard served any Host (DNS rebinding) -> 403. Also: CSV-injection guard in export, markdown escaping in the report, event name corrections applied, `--record` refuses a weakened gate (`--min-bets` < 100, `--min-train-seasons` < 2), cache key includes core/feature_store code and library versions, `inf` credit header ignored.
 - Nautilus 28-bit ids: a collision now raises instead of merging selections. Then fixed too: CSVs decode UTF-8 first (latin-1 fallback), so accented names match across seasons; synthetic-generator CSVs carry a marker column, and `--csv` on them runs as synthetic and refuses `--record`.
+- 18:58 UTC: #32 every non-synthetic backtest run logs its strategies + a code fingerprint (models, replay, gate, sizing) to append-only `backtest_trials`; the gate's Bonferroni count = this run + distinct earlier (strategy, code) versions. Identical re-runs add nothing; any model or staking tweak is a new trial forever.

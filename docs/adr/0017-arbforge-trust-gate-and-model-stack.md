@@ -20,8 +20,10 @@ will look good by luck.
    constant baseline (pooled and on most folds), at least 100 bets, positive
    mean CLV and beating a naive betting baseline, mean CLV must be
    significantly > 0 by a one-sided t-test at α / trials, where *trials* is
-   every strategy evaluated in the same run (Bonferroni). Synthetic data can
-   never pass.
+   every strategy evaluated in the same run plus every distinct
+   (strategy, code) version evaluated by any earlier real-data run, kept in
+   the append-only `backtest_trials` table (Bonferroni). Re-running until
+   something passes only raises the bar. Synthetic data can never pass.
 2. **CLV is judged against the sharp close.** The backtest's CLV is EV at the
    Pinnacle no-vig close (`p_close · price − 1`). The ledger reports this
    "sharp CLV" next to price CLV, so live and backtest are comparable.

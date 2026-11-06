@@ -24,11 +24,18 @@ from soccer_quant.arbforge.backtest import (
     BacktestReport,
     record_gate,
     run_backtest,
+    strategy_names,
 )
 from soccer_quant.arbforge.backtest.replay import SMALL_SEGMENT, StrategyResult
 from soccer_quant.arbforge.backtest.ruin import ruin_analysis
+from soccer_quant.arbforge.backtest.trials import (
+    log_trials,
+    prior_trials,
+    strategy_code_fingerprint,
+)
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import connect, utc_now
+from soccer_quant.arbforge.models.cache import data_fingerprint
 from soccer_quant.arbforge.models.history import load_csvs
 from soccer_quant.arbforge.models.synthetic import write_league
 from soccer_quant.config.settings import load_settings
@@ -161,6 +168,11 @@ def render(
     )
     lines.append("")
     lines.append("GATE (all required): " + ", ".join(REQUIRED_CHECKS))
+    if report.trials:
+        lines.append(
+            f"  Bonferroni trials: {report.trials} (this run's strategies plus every distinct "
+            "earlier strategy/code version in backtest_trials)"
+        )
     for name, g in report.gates.items():
         failed = [c for c in REQUIRED_CHECKS if not g.checks[c]]
         verdict = "PASS" if g.passed else "FAIL"
@@ -244,14 +256,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             f">= {args.holdout_season}; run once without it for the final verdict",
             file=sys.stderr,
         )
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    totals_models = [m.strip() for m in args.totals_models.split(",") if m.strip()]
+    strategies = strategy_names(models, totals_models)
+    prior, code = 0, ""
+    if not synthetic:  # synthetic runs are never trusted, so they aren't trials
+        code = strategy_code_fingerprint()
+        conn = connect(settings.db_path)
+        try:
+            prior = prior_trials(conn, strategies, code)
+            log_trials(conn, strategies, code=code, data=data_fingerprint(matches), now=utc_now())
+        finally:
+            conn.close()
     report = run_backtest(
         matches,
         settings,
-        models=[m.strip() for m in args.models.split(",") if m.strip()],
+        models=models,
         min_train_seasons=args.min_train_seasons,
         min_bets=args.min_bets,
         synthetic=synthetic,
-        totals_models=[m.strip() for m in args.totals_models.split(",") if m.strip()],
+        totals_models=totals_models,
+        prior_trials=prior,
         cache_dir=None if args.no_cache or synthetic else settings.db_path.parent / "cache",
     )
     print(render(report, settings=settings, ruin_sims=args.ruin_sims))

@@ -25,7 +25,13 @@ from pathlib import Path
 
 SCHEMA_VERSION = 3
 
-_APPEND_ONLY_TABLES = ("paper_bets", "bet_closing_lines", "bet_settlements", "model_gate_results")
+_APPEND_ONLY_TABLES = (
+    "paper_bets",
+    "bet_closing_lines",
+    "bet_settlements",
+    "model_gate_results",
+    "backtest_trials",
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -139,6 +145,17 @@ CREATE TABLE IF NOT EXISTS planned_runs (
     planned_at TEXT NOT NULL,
     ran_at     TEXT NOT NULL,
     PRIMARY KEY (sport_key, kind, planned_at)
+);
+
+-- Every strategy evaluated by a non-synthetic backtest run, recorded or not.
+-- The gate's Bonferroni count includes every distinct (strategy, code)
+-- version tried before, so re-running until something passes doesn't work.
+CREATE TABLE IF NOT EXISTS backtest_trials (
+    trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_at           TEXT NOT NULL,
+    strategy         TEXT NOT NULL,
+    code_fingerprint TEXT NOT NULL,
+    data_fingerprint TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS model_gate_results (
