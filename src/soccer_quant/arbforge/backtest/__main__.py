@@ -157,6 +157,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--min-train-seasons", type=int, default=2)
     parser.add_argument("--min-bets", type=int, default=100)
     parser.add_argument(
+        "--no-cache", action="store_true", help="recompute walk-forward predictions"
+    )
+    parser.add_argument(
         "--ruin-sims", type=int, default=500, help="Monte Carlo paths per strategy (0 to skip)"
     )
     parser.add_argument("--record", action="store_true", help="append gate results to the DB")
@@ -188,6 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_bets=args.min_bets,
         synthetic=args.synthetic,
         totals_models=[m.strip() for m in args.totals_models.split(",") if m.strip()],
+        cache_dir=None if args.no_cache or args.synthetic else settings.db_path.parent / "cache",
     )
     print(render(report, settings=settings, ruin_sims=args.ruin_sims))
     if args.json:

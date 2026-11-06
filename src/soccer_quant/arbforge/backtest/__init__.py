@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from soccer_quant.arbforge.backtest.gate import (
     REQUIRED_CHECKS,
@@ -76,16 +77,25 @@ def run_backtest(
     synthetic: bool = False,
     on_block: Callable[[int, int], None] | None = None,
     totals_models: Sequence[str] = ("poisson", "dixon_coles"),
+    cache_dir: Path | None = None,
 ) -> BacktestReport:
     names = list(dict.fromkeys([*BASELINES, *models]))
     extra = None
     if any(n.startswith(sportsbet.PREFIX) for n in names):
         extra = sportsbet.predictor_factories(matches)
-    wf = run_walk_forward(
+    from soccer_quant.arbforge.models.cache import cached_walk_forward
+
+    wf, _hit = cached_walk_forward(
+        cache_dir,
         matches,
-        default_predictors(matches, names, extra),
-        min_train_seasons=min_train_seasons,
-        on_block=on_block,
+        names,
+        min_train_seasons,
+        lambda: run_walk_forward(
+            matches,
+            default_predictors(matches, names, extra),
+            min_train_seasons=min_train_seasons,
+            on_block=on_block,
+        ),
     )
     reports = evaluate(wf)
     by_id = {r.match.match_id: r for r in wf.rows}
