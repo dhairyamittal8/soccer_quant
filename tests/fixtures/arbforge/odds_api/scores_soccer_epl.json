@@ -1,0 +1,11 @@
+[
+  {"id": "evt-ars-che", "sport_key": "soccer_epl", "sport_title": "EPL",
+   "commence_time": "2026-11-07T15:00:00Z", "completed": true,
+   "home_team": "Arsenal", "away_team": "Chelsea",
+   "scores": [{"name": "Arsenal", "score": "2"}, {"name": "Chelsea", "score": "1"}],
+   "last_update": "2026-11-07T17:00:00Z"},
+  {"id": "evt-liv-mci", "sport_key": "soccer_epl", "sport_title": "EPL",
+   "commence_time": "2026-11-08T16:30:00Z", "completed": false,
+   "home_team": "Liverpool", "away_team": "Manchester City", "scores": null,
+   "last_update": null}
+]

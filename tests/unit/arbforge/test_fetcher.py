@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from pydantic import SecretStr
+
+from soccer_quant.arbforge import db
+from soccer_quant.arbforge.config import ODDS_API_BASE_URL, ArbForgeSettings
+from soccer_quant.arbforge.fetcher import (
+    CreditReserveError,
+    OddsApiClient,
+    normalize_odds,
+    normalize_scores,
+    odds_sweep,
+    redact_url,
+    scores_sweep,
+)
+from soccer_quant.arbforge.fetcher.__main__ import main
+from soccer_quant.core.exceptions import (
+    ConfigurationError,
+    ProviderFetchError,
+    ProviderParseError,
+    RateLimitError,
+)
+
+from .conftest import FakeHttp
+
+KEY = "test-key-do-not-leak"
+NOW = datetime(2026, 11, 6, 10, 5, tzinfo=UTC)
+
+
+def client(http: FakeHttp, reserve: int = 50) -> OddsApiClient:
+    return OddsApiClient(http, api_key=SecretStr(KEY), min_credits_reserve=reserve)
+
+
+class TestRedaction:
+    def test_api_key_is_redacted(self) -> None:
+        url = f"{ODDS_API_BASE_URL}/sports/x/odds?apiKey={KEY}&markets=h2h,totals"
+        safe = redact_url(url)
+        assert KEY not in safe
+        assert "apiKey=REDACTED" in safe
+        assert "markets=h2h,totals" in safe
+
+
+class TestClient:
+    def test_missing_key_is_a_configuration_error(self) -> None:
+        with pytest.raises(ConfigurationError, match=r"\.env"):
+            OddsApiClient(FakeHttp([]), api_key=SecretStr(""), min_credits_reserve=0)
+
+    def test_odds_request_shape(self, odds_payload: list[dict[str, Any]]) -> None:
+        http = FakeHttp([(200, odds_payload, 480)])
+        result = client(http).get_odds(
+            "soccer_epl", markets=["h2h", "totals"], bookmakers=["draftkings", "pinnacle"]
+        )
+        url, params = http.calls[0]
+        assert url == f"{ODDS_API_BASE_URL}/sports/soccer_epl/odds"
+        assert params["oddsFormat"] == "decimal"
+        assert params["bookmakers"] == "draftkings,pinnacle"
+        assert params["apiKey"] == KEY
+        assert KEY not in result.url
+        assert result.usage.remaining == 480
+        assert result.usage.used == 10
+        assert result.usage.last == 2
+
+    @pytest.mark.parametrize(
+        ("status", "exc"),
+        [(401, ConfigurationError), (429, RateLimitError), (500, ProviderFetchError)],
+    )
+    def test_http_errors_are_translated_without_leaking_key(
+        self, status: int, exc: type[Exception]
+    ) -> None:
+        http = FakeHttp([(status, {"message": "nope"}, None)])
+        with pytest.raises(exc) as info:
+            client(http).get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+        assert KEY not in str(info.value)
+
+    def test_non_json_and_non_list_bodies(self) -> None:
+        http = FakeHttp([(200, b"<html>", 400), (200, {"a": 1}, 400)])
+        c = client(http)
+        with pytest.raises(ProviderParseError):
+            c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+        with pytest.raises(ProviderParseError):
+            c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+
+    def test_reserve_guard_stops_further_calls(self) -> None:
+        http = FakeHttp([(200, [], 49)])
+        c = client(http, reserve=50)
+        c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+        with pytest.raises(CreditReserveError):
+            c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+        with pytest.raises(CreditReserveError):
+            c.get_scores("soccer_epl")
+        assert len(http.calls) == 1
+
+    def test_argument_validation(self) -> None:
+        c = client(FakeHttp([]))
+        with pytest.raises(ValueError, match="non-empty"):
+            c.get_odds("soccer_epl", markets=[], bookmakers=["x"])
+        with pytest.raises(ValueError, match="days_from"):
+            c.get_scores("soccer_epl", days_from=7)
+
+
+class TestNormalize:
+    def test_quotes_are_typed_and_bad_data_rejected(
+        self, odds_payload: list[dict[str, Any]]
+    ) -> None:
+        out = normalize_odds(odds_payload)
+        assert [e.event_id for e in out.events] == ["evt-ars-che", "evt-liv-mci"]
+        dk_draw = next(q for q in out.quotes if q.bookmaker == "draftkings" and q.outcome == "Draw")
+        assert dk_draw.price == Decimal("3.5")
+        assert dk_draw.point == ""
+        overs = {q.point for q in out.quotes if q.outcome == "Over"}
+        assert overs == {"2.5", "3.5"}
+        # betmgm: non-numeric price and price == 1.0 rejected; its Draw kept.
+        assert sum("betmgm" in r for r in out.rejected) == 2
+        assert any(q.bookmaker == "betmgm" and q.outcome == "Draw" for q in out.quotes)
+        assert any("evt-bad" in r for r in out.rejected)
+
+    def test_scores_only_completed(self, scores_payload: list[dict[str, Any]]) -> None:
+        rows = normalize_scores(scores_payload)
+        assert [(r.event.event_id, r.home_score, r.away_score) for r in rows] == [
+            ("evt-ars-che", 2, 1)
+        ]
+
+
+@pytest.fixture
+def conn() -> sqlite3.Connection:
+    return db.connect(":memory:")
+
+
+def _settings(**kw: Any) -> ArbForgeSettings:
+    return ArbForgeSettings(sports=("soccer_epl", "soccer_spain_la_liga"), **kw)
+
+
+class TestSweeps:
+    def test_odds_sweep_is_idempotent(
+        self, conn: sqlite3.Connection, odds_payload: list[dict[str, Any]]
+    ) -> None:
+        http = FakeHttp([(200, odds_payload, 400), (200, [], 398)])
+        report = odds_sweep(client(http), conn, _settings(), clock=lambda: NOW)
+        first = report.summaries["soccer_epl"]
+        assert first.quotes_inserted > 0
+        assert first.quotes_duplicate == 0
+        assert report.credits_remaining == 398
+
+        http2 = FakeHttp([(200, odds_payload, 396), (200, [], 394)])
+        again = odds_sweep(client(http2), conn, _settings(), clock=lambda: NOW)
+        assert again.summaries["soccer_epl"].quotes_inserted == 0
+        assert again.summaries["soccer_epl"].quotes_duplicate == first.quotes_inserted
+        assert conn.execute("SELECT COUNT(*) FROM api_fetches").fetchone()[0] == 4
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
+
+    def test_one_failing_sport_does_not_stop_the_sweep(
+        self, conn: sqlite3.Connection, odds_payload: list[dict[str, Any]]
+    ) -> None:
+        http = FakeHttp([(500, {}, 400), (200, odds_payload, 398)])
+        report = odds_sweep(client(http), conn, _settings(), clock=lambda: NOW)
+        assert "soccer_epl" in report.errors
+        assert "soccer_spain_la_liga" in report.summaries
+
+    def test_reserve_stops_the_whole_sweep(self, conn: sqlite3.Connection) -> None:
+        http = FakeHttp([(200, [], 10)])
+        report = odds_sweep(client(http), conn, _settings(), clock=lambda: NOW)
+        assert report.stopped_on_reserve
+        assert len(http.calls) == 1
+
+    def test_scores_sweep_records_results_once(
+        self, conn: sqlite3.Connection, scores_payload: list[dict[str, Any]]
+    ) -> None:
+        http = FakeHttp([(200, scores_payload, 300), (500, {}, 300)])
+        report = scores_sweep(client(http), conn, _settings(), clock=lambda: NOW)
+        assert report.new_results == {"soccer_epl": 1}
+        assert "soccer_spain_la_liga" in report.errors
+        http2 = FakeHttp([(200, scores_payload, 298), (200, [], 297)])
+        again = scores_sweep(client(http2), conn, _settings(), clock=lambda: NOW)
+        assert again.new_results["soccer_epl"] == 0
+
+    def test_scores_sweep_reserve(self, conn: sqlite3.Connection) -> None:
+        http = FakeHttp([(200, [], 1)])
+        report = scores_sweep(client(http), conn, _settings(), clock=lambda: NOW)
+        assert report.stopped_on_reserve
+
+
+class TestCli:
+    def test_cost_makes_no_call(self, capsys: pytest.CaptureFixture[str]) -> None:
+        http = FakeHttp([])
+        assert main(["cost"], http=http) == 0
+        assert "credits per odds sweep" in capsys.readouterr().out
+        assert http.calls == []
+
+    def test_odds_command_writes_db_and_never_prints_key(
+        self,
+        tmp_path: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        odds_payload: list[dict[str, Any]],
+    ) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", KEY)
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(tmp_path / "af.sqlite3"))
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl"]')
+        http = FakeHttp([(200, odds_payload, 400)])
+        assert main(["odds"], http=http) == 0
+        out = capsys.readouterr()
+        assert KEY not in out.out + out.err
+        assert "credits_remaining=400" in out.out
+
+    def test_scores_command_reports_reserve_stop(
+        self,
+        tmp_path: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", KEY)
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(tmp_path / "af.sqlite3"))
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl","soccer_italy_serie_a"]')
+        http = FakeHttp([(200, [], 1)])
+        assert main(["scores"], http=http) == 1
+        assert "credit reserve" in capsys.readouterr().err
