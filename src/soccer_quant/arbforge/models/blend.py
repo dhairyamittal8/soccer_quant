@@ -66,22 +66,77 @@ def fit_weights(rows: Sequence[tuple[Probs, Probs, int]]) -> tuple[float, float]
     return a, b
 
 
+def fit_calibration(rows: Sequence[tuple[Probs, int]]) -> tuple[float, float, float]:
+    """Multiclass Platt (temperature + per-class bias, home bias fixed at 0)
+    by MLE: p_cal ∝ exp(t·log p + bias)."""
+    lp = np.log(np.clip(np.array([r[0] for r in rows]), _EPS, 1.0))
+    y = np.array([r[1] for r in rows])
+    idx = np.arange(len(rows))
+
+    def nll(theta: np.ndarray) -> float:
+        t, bd, ba = theta
+        z = t * lp + np.array([0.0, bd, ba])
+        z = z - z.max(axis=1, keepdims=True)
+        logp = z - np.log(np.exp(z).sum(axis=1, keepdims=True))
+        return float(-logp[idx, y].mean())
+
+    res = minimize(
+        nll,
+        x0=np.array([1.0, 0.0, 0.0]),
+        bounds=[(0.05, 5.0), (-3.0, 3.0), (-3.0, 3.0)],
+        method="L-BFGS-B",
+    )
+    t, bd, ba = (float(v) for v in res.x)
+    return t, bd, ba
+
+
+def calibrate(p: Probs, params: tuple[float, float, float]) -> Probs:
+    t, bd, ba = params
+    logits = [t * math.log(max(v, _EPS)) + b for v, b in zip(p, (0.0, bd, ba), strict=True)]
+    top = max(logits)
+    exps = [math.exp(v - top) for v in logits]
+    total = sum(exps)
+    h, d, a = (e / total for e in exps)
+    return (h, d, a)
+
+
 @dataclass
 class BlendModel:
+    """See the module docstring. Subclasses override `_fit`/`_apply`/`_fallback`."""
+
     base_factory: Callable[[], Predictor]
     name: str
     min_fit_rows: int = 150
     _base: Predictor | None = field(init=False, default=None)
-    _oos: dict[str, tuple[float, Probs, Probs, int]] = field(init=False, default_factory=dict)
-    """match_id -> (kickoff timestamp, model probs, market probs, outcome)."""
-    _warmed_for: int | None = field(init=False, default=None)
-    last_weights: tuple[float, float] | None = field(init=False, default=None)
+    _oos: dict[str, tuple[float, Probs, Probs | None, int]] = field(
+        init=False, default_factory=dict
+    )
+    """match_id -> (kickoff timestamp, model probs, market probs or None, outcome)."""
+    _warmed: bool = field(init=False, default=False)
+    last_params: tuple[float, ...] | None = field(init=False, default=None)
 
+    # --- hooks -------------------------------------------------------------
+    def _fit(self, rows: Sequence[tuple[Probs, Probs | None, int]]) -> tuple[float, ...] | None:
+        usable = [(p, k, y) for p, k, y in rows if k is not None]
+        if len(usable) < self.min_fit_rows:
+            return None
+        return fit_weights(usable)
+
+    def _apply(self, p: Probs, market: Probs | None, params: tuple[float, ...]) -> Probs | None:
+        if market is None:
+            return None
+        a, b = params
+        return pool(p, market, a, b)
+
+    def _fallback(self, p: Probs | None, market: Probs | None) -> Probs | None:
+        del p  # hook signature: the blend's fallback is the market alone
+        return market
+
+    # --- machinery ---------------------------------------------------------
     def _record(self, matches: Sequence[HistoricalMatch], preds: Sequence[Probs | None]) -> None:
         for m, p in zip(matches, preds, strict=True):
-            market = market_probs(m)
-            if p is not None and market is not None:
-                self._oos[m.match_id] = (m.kickoff.timestamp(), p, market, m.outcome_index)
+            if p is not None:
+                self._oos[m.match_id] = (m.kickoff.timestamp(), p, market_probs(m), m.outcome_index)
 
     def _warm_up(self, history: Sequence[HistoricalMatch], season: int) -> None:
         prior = sorted({m.season for m in history if m.season < season})
@@ -101,24 +156,41 @@ class BlendModel:
             return []
         if self._base is None:
             self._base = self.base_factory()
-        season = min(t.season for t in targets)
-        if self._warmed_for is None:
-            self._warm_up(history, season)
-            self._warmed_for = season
+        if not self._warmed:
+            self._warm_up(history, min(t.season for t in targets))
+            self._warmed = True
         base_preds = self._base.predict(history, targets)
         start = min(t.kickoff for t in targets).timestamp()
-        fit_rows = [(p, k, y) for ts, p, k, y in self._oos.values() if ts < start]
-        weights = fit_weights(fit_rows) if len(fit_rows) >= self.min_fit_rows else None
-        self.last_weights = weights
+        params = self._fit([(p, k, y) for ts, p, k, y in self._oos.values() if ts < start])
+        self.last_params = params
         out: list[Probs | None] = []
         for m, p in zip(targets, base_preds, strict=True):
             market = market_probs(m)
-            if market is None:
-                out.append(None)
-            elif p is None or weights is None:
-                out.append(market)
+            if p is None or params is None:
+                out.append(self._fallback(p, market))
             else:
-                out.append(pool(p, market, *weights))
+                out.append(self._apply(p, market, params))
         # Record only after predicting, so a block never fits on itself.
         self._record(targets, base_preds)
         return out
+
+
+@dataclass
+class CalibratedModel(BlendModel):
+    """Multiclass Platt calibration of a base model, fit on the same
+    out-of-sample rows (calibration-check skill: never fit on the test fold).
+    Without enough evidence it returns the raw model probabilities."""
+
+    def _fit(self, rows: Sequence[tuple[Probs, Probs | None, int]]) -> tuple[float, ...] | None:
+        if len(rows) < self.min_fit_rows:
+            return None
+        return fit_calibration([(p, y) for p, _, y in rows])
+
+    def _apply(self, p: Probs, market: Probs | None, params: tuple[float, ...]) -> Probs | None:
+        del market  # hook signature: calibration ignores the market
+        t, bd, ba = params
+        return calibrate(p, (t, bd, ba))
+
+    def _fallback(self, p: Probs | None, market: Probs | None) -> Probs | None:
+        del market
+        return p

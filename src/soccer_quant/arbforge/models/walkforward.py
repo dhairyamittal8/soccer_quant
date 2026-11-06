@@ -392,15 +392,20 @@ def default_predictors(
         "lightgbm": lambda: LightGBMModel(ordered),
         **(extra or {}),
     }
+    from soccer_quant.arbforge.models.blend import BlendModel, CalibratedModel
+
+    wrappers: dict[str, type[BlendModel]] = {"blend_": BlendModel, "calibrated_": CalibratedModel}
     for n in names:
-        base = n.removeprefix("blend_")
-        if n.startswith("blend_") and base in factories:
-            from soccer_quant.arbforge.models.blend import BlendModel
+        for prefix, wrapper in wrappers.items():
+            base = n.removeprefix(prefix)
+            if n.startswith(prefix) and base in factories:
 
-            def make(base: str = base, n: str = n) -> Predictor:
-                return BlendModel(factories[base], n)
+                def make(
+                    base: str = base, n: str = n, wrapper: type[BlendModel] = wrapper
+                ) -> Predictor:
+                    return wrapper(factories[base], n)
 
-            factories[n] = make
+                factories[n] = make
     unknown = set(names) - set(factories)
     if unknown:
         raise ValueError(f"unknown models: {sorted(unknown)}")

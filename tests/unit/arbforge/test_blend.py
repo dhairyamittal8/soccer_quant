@@ -12,7 +12,14 @@ from soccer_quant.arbforge.models import (
     load_csvs,
     run_walk_forward,
 )
-from soccer_quant.arbforge.models.blend import BlendModel, fit_weights, pool
+from soccer_quant.arbforge.models.blend import (
+    BlendModel,
+    CalibratedModel,
+    calibrate,
+    fit_calibration,
+    fit_weights,
+    pool,
+)
 from soccer_quant.arbforge.models.synthetic import write_league
 from soccer_quant.arbforge.models.walkforward import ConstantBaseline, market_probs
 
@@ -58,7 +65,7 @@ def test_falls_back_to_market_without_evidence(matches: list[HistoricalMatch]) -
     targets = [m for m in matches if m.season == 2021][:5]
     out = blend.predict(history, targets)
     assert out == [market_probs(m) for m in targets]
-    assert blend.last_weights is None
+    assert blend.last_params is None
 
 
 def test_none_without_market_price(matches: list[HistoricalMatch]) -> None:
@@ -106,3 +113,46 @@ def test_no_leakage_from_future_results(matches: list[HistoricalMatch], base: st
 def test_unknown_blend_base_is_rejected(matches: list[HistoricalMatch]) -> None:
     with pytest.raises(ValueError, match="unknown models"):
         default_predictors(matches, ["blend_nonexistent"])
+
+
+class TestCalibration:
+    def test_identity_parameters(self) -> None:
+        p = (0.5, 0.3, 0.2)
+        assert calibrate(p, (1.0, 0.0, 0.0)) == pytest.approx(p)
+
+    def test_recovers_overconfidence(self) -> None:
+        """Outcomes drawn from tempered probabilities: the fit should find t < 1."""
+        rng = random.Random(5)
+        rows = []
+        for _ in range(6000):
+            raw = [rng.uniform(0.05, 1.0) ** 3 for _ in range(3)]
+            p = tuple(v / sum(raw) for v in raw)
+            true = calibrate(p, (0.5, 0.2, 0.0))  # type: ignore[arg-type]
+            rows.append((p, rng.choices(range(3), weights=true)[0]))
+        t, bd, ba = fit_calibration(rows)  # type: ignore[arg-type]
+        assert t == pytest.approx(0.5, abs=0.1)
+        assert bd == pytest.approx(0.2, abs=0.15)
+        assert ba == pytest.approx(0.0, abs=0.15)
+
+    def test_falls_back_to_raw_model(self, matches: list[HistoricalMatch]) -> None:
+        model = CalibratedModel(ConstantBaseline, "calibrated_constant", min_fit_rows=10**9)
+        history = [m for m in matches if m.season < 2021]
+        targets = [m for m in matches if m.season == 2021][:3]
+        assert model.predict(history, targets) == ConstantBaseline().predict(history, targets)
+
+    def test_no_leakage(self, matches: list[HistoricalMatch]) -> None:
+        name = "calibrated_elo"
+        cutoff = [m for m in matches if m.season == 2022][100].kickoff
+        tampered = [
+            m if m.kickoff < cutoff else dataclasses.replace(m, home_goals=9, away_goals=0)
+            for m in matches
+        ]
+
+        def run(ms: list[HistoricalMatch]) -> dict[str, tuple[float, float, float]]:
+            res = run_walk_forward(ms, default_predictors(ms, [name]))
+            return {r.match.match_id: r.probs[name] for r in res.rows if r.match.kickoff < cutoff}
+
+        a, b = run(matches), run(tampered)
+        assert a
+        for key, probs in a.items():
+            assert probs == pytest.approx(b[key])
