@@ -30,6 +30,10 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 21 | Backtest prediction cache keyed by data hash (fast reruns) | done |
 | 22 | Docs overhaul: ARBFORGE.md feature map + README section | done |
 | 23 | Odds API response contract (pydantic) + sanitized fixture recorder for when the host is reachable | done |
+| 24 | Ledger sharp CLV (EV at Pinnacle no-vig close) alongside price CLV | done |
+| 25 | Quote index + scan performance benchmark on a large DB | todo |
+| 26 | CLI-level integration test: events -> plan -> due -> scan -> close -> scores -> settle -> report | todo |
+| 27 | Dashboard: credits/plan panel + CLV significance per gate | todo |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -53,3 +57,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 17:09 UTC: #21 JSON walk-forward cache (data/cache) keyed by data + names + folds + model source code; --no-cache; off for synthetic.
 - 17:10 UTC: #23 fetcher/contract (strict v4 schema for drift detection) + `fetcher record` (saves real responses as fixtures, refuses if the key appears).
 - 17:10 UTC: #22 ARBFORGE.md rewritten (gate, feature map, loop, config, limits) + README section.
+- 17:11 UTC: #24 sharp CLV (EV at Pinnacle no-vig close) in summary/report/dashboard: same definition as the backtest gate.

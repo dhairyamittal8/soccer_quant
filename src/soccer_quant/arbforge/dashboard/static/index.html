@@ -228,6 +228,7 @@ function render(s) {
     kpi("Max drawdown", pct(L.max_drawdown)),
     kpi("Avg CLV", pct(L.avg_clv, 2), tone(L.avg_clv)),
     kpi("Beat close", pct(L.clv_beat_rate, 0)),
+    kpi("Sharp CLV (EV at Pinnacle close)", pct(L.avg_sharp_clv, 2), tone(L.avg_sharp_clv)),
     kpi("Bets staked / flagged", `${L.staked_bets} / ${L.flagged}`),
     kpi("Open · missing close", `${L.open} · ${L.missing_closing}`),
   );

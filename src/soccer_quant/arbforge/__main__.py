@@ -131,6 +131,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"bankroll={s.bankroll} max_drawdown={_fmt(s.max_drawdown)}\n"
                 f"clv n={s.clv_count} avg={_fmt(s.avg_clv)} beat_close={_fmt(s.clv_beat_rate)} "
                 f"missing_close={s.missing_closing}\n"
+                f"sharp clv (EV at Pinnacle no-vig close) n={s.sharp_clv_count} "
+                f"avg={_fmt(s.avg_sharp_clv)}\n"
                 f"gate {EV_METHOD_NAME}: {gate}"
             )
             for seg in attribution(conn):

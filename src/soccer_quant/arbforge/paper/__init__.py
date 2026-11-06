@@ -325,6 +325,10 @@ class LedgerSummary:
     clv_beat_rate: float | None
     missing_closing: int
     equity_curve: tuple[tuple[str, Decimal], ...]
+    sharp_clv_count: int = 0
+    avg_sharp_clv: float | None = None
+    """Mean EV at the sharp no-vig close: `p_close * price - 1`. The same CLV
+    definition the backtest gate uses, so live and backtest are comparable."""
 
 
 def summarize(
@@ -339,7 +343,7 @@ def summarize(
     where = "WHERE b.trusted = 1" if trusted_only else ""
     rows = conn.execute(
         f"""SELECT b.bet_id, b.price, b.stake, e.commence_time, c.closing_price,
-                   s.pnl, s.settled_at
+                   c.closing_fair_probability, s.pnl, s.settled_at
             FROM paper_bets b
             JOIN events e ON e.event_id = b.event_id
             LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
@@ -364,7 +368,14 @@ def summarize(
     kicked_off_without_close = sum(
         1 for r in rows if r["closing_price"] is None and r["pnl"] is not None
     )
+    sharp = [
+        float(r["closing_fair_probability"]) * float(r["price"]) - 1.0
+        for r in rows
+        if r["closing_fair_probability"] is not None
+    ]
     return LedgerSummary(
+        sharp_clv_count=len(sharp),
+        avg_sharp_clv=sum(sharp) / len(sharp) if sharp else None,
         flagged=len(rows),
         staked_bets=len(staked),
         settled_staked=len(settled),

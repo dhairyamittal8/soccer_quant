@@ -125,6 +125,14 @@ class TestLifecycle:
         assert 0.0 <= summary.max_drawdown <= 1.0
         # betmgm Home 2.60 closed 2.40: CLV positive for that bet.
         assert summary.avg_clv is not None
+        # Sharp CLV uses the Pinnacle no-vig close (recorded for every bet here).
+        assert summary.sharp_clv_count == len(bets)
+        fair = {
+            r["bet_id"]: r["closing_fair_probability"]
+            for r in conn.execute("SELECT bet_id, closing_fair_probability FROM bet_closing_lines")
+        }
+        expected = sum(fair[b["bet_id"]] * float(b["price"]) - 1 for b in bets) / len(bets)
+        assert summary.avg_sharp_clv == pytest.approx(expected)
 
     def test_missing_closing_line_is_reported(self, conn: sqlite3.Connection) -> None:
         seed_opportunities(conn)

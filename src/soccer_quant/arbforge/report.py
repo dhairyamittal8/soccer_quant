@@ -128,6 +128,7 @@ def build_report(
         f"{s.settled_staked} / {s.open_staked} |",
         f"| Avg CLV (n={s.clv_count}) | {_pct(s.avg_clv)} |",
         f"| Beat the close | {_pct(s.clv_beat_rate, 0)} |",
+        f"| Sharp CLV, EV at Pinnacle close (n={s.sharp_clv_count}) | {_pct(s.avg_sharp_clv)} |",
         f"| CLV drift (last {drift.window}) | {drift.message} |",
         "",
         "## Where the edge comes from",

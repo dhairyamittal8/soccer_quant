@@ -186,6 +186,8 @@ def build_state(
             "clv_count": summary.clv_count,
             "avg_clv": summary.avg_clv,
             "clv_beat_rate": summary.clv_beat_rate,
+            "avg_sharp_clv": summary.avg_sharp_clv,
+            "sharp_clv_count": summary.sharp_clv_count,
             "missing_closing": summary.missing_closing,
             "equity_curve": [[t, float(v)] for t, v in summary.equity_curve],
         },
