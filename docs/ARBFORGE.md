@@ -74,6 +74,7 @@ gate row. Run the backtest with `--synthetic` for an offline smoke test
 
 | Step | Command | Credits |
 |---|---|---|
+| What's missing? (key, data, gate, credits, hosts) | `uv run python -m soccer_quant.arbforge doctor --network` | 0 |
 | Estimate cost | `uv run python -m soccer_quant.arbforge.fetcher cost` | 0 |
 | Refresh kickoff times | `... arbforge.fetcher events` | 0 (free endpoint) |
 | See the budgeted schedule | `... arbforge.fetcher plan` | 0 |

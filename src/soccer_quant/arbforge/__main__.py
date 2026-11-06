@@ -8,6 +8,8 @@
 - `report`: write a dated markdown report (ledger, attribution, gates,
   credits, today's flags, CLV drift alert) to `data/reports/`.
 - `export`: write the full ledger to `data/exports/ledger.csv`.
+- `doctor`: read-only readiness check (key set, schema, history CSVs, odds
+  freshness, credits, gate, ledger gaps; `--network` probes the data hosts).
 - `verify`: replay every staked paper bet through a NautilusTrader backtest
   (backtest-only, ADR-0016) and check its fills and P&L against the ledger.
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 from collections.abc import Sequence
+from pathlib import Path
 
 from soccer_quant.arbforge.db import connect, utc_now
 from soccer_quant.arbforge.paper import (
@@ -55,13 +58,37 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge", description=__doc__)
     parser.add_argument(
-        "command", choices=["scan", "close", "settle", "summary", "verify", "report", "export"]
+        "command",
+        choices=["scan", "close", "settle", "summary", "verify", "report", "export", "doctor"],
+    )
+    parser.add_argument(
+        "--network",
+        action="store_true",
+        help="doctor: also GET the two allowed data hosts' front pages (no key sent)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path("data/football_data"),
+        help="doctor: where the football-data.co.uk CSVs live",
     )
     args = parser.parse_args(argv)
     settings = load_settings().arbforge
     conn = connect(settings.db_path)
     now = utc_now()
     try:
+        if args.command == "doctor":
+            from soccer_quant.arbforge.doctor import FAIL, diagnose, render
+
+            probe = None
+            if args.network:
+                from soccer_quant.data.providers.http import HttpxClient
+
+                http = HttpxClient("arbforge_doctor", timeout=10.0)
+                probe = lambda url: http.get(url).status_code  # noqa: E731
+            checks = diagnose(conn, settings, now=now, data_dir=args.data_dir, probe=probe)
+            print(render(checks))
+            return 1 if any(c.status == FAIL for c in checks) else 0
         if args.command == "scan":
             trusted = gate_passed(conn, EV_METHOD_NAME)
             result = scan(conn, settings, now=now)
