@@ -208,3 +208,15 @@ def test_export_csv(conn: sqlite3.Connection, tmp_path: Path) -> None:
     assert tuple(rows[0]) == EXPORT_COLUMNS
     assert all(r["clv"] for r in rows)
     assert all(r["result"] == "" for r in rows)  # not settled yet
+
+
+def test_export_cells_neutralise_formulas_but_keep_numbers() -> None:
+    from soccer_quant.arbforge.paper import _cell
+
+    assert _cell('=HYPERLINK("x")') == '\'=HYPERLINK("x")'
+    assert _cell("@SUM(A1)") == "'@SUM(A1)"
+    assert _cell("+cmd") == "'+cmd"
+    assert _cell("-0.050000") == "-0.050000"
+    assert _cell("Arsenal") == "Arsenal"
+    assert _cell(None) == ""
+    assert _cell(2.5) == 2.5

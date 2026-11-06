@@ -2,8 +2,10 @@
 
 The key hashes the input matches (results, odds, kickoffs), the model
 names, the fold settings, and the **source code** of every module under
-`arbforge/models` and the repo's `models` package. Editing a model,
-feature, or the runner changes the key, so a stale cache can't be served.
+`arbforge/models`, the scanner, the repo's `models`, `pricing`, `core`,
+`integrations` and `data/feature_store` packages, plus the versions of the
+numerical libraries. Editing a model, feature, or the runner, or upgrading
+LightGBM/SciPy, changes the key, so a stale cache can't be served.
 """
 
 from __future__ import annotations
@@ -23,7 +25,23 @@ _CODE_DIRS = (
     _SRC / "models",
     _SRC / "pricing",
     _SRC / "integrations",
+    _SRC / "core",
+    _SRC / "data" / "feature_store",
 )
+_LIBRARIES = ("numpy", "scipy", "lightgbm", "scikit-learn", "pandas", "sports-betting")
+"""Library versions are in the key: an upgrade can change predictions."""
+
+
+def _library_versions() -> list[tuple[str, str | None]]:
+    from importlib.metadata import PackageNotFoundError, version
+
+    out: list[tuple[str, str | None]] = []
+    for name in _LIBRARIES:
+        try:
+            out.append((name, version(name)))
+        except PackageNotFoundError:
+            out.append((name, None))
+    return out
 
 
 def _code_fingerprint() -> str:
@@ -32,6 +50,7 @@ def _code_fingerprint() -> str:
         for path in sorted(root.rglob("*.py")):
             h.update(str(path.relative_to(_SRC)).encode())
             h.update(path.read_bytes())
+    h.update(json.dumps(_library_versions()).encode())
     return h.hexdigest()
 
 

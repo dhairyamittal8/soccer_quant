@@ -498,6 +498,23 @@ EXPORT_COLUMNS = (
 )
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(value: object) -> object:
+    """CSV-injection guard: API-supplied text (team names) that a spreadsheet
+    would run as a formula gets a leading `'`. Numbers, including negative
+    P&L and CLV, are left alone."""
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        try:
+            Decimal(value)
+        except ArithmeticError:
+            return "'" + value
+    return value
+
+
 def export_csv(conn: sqlite3.Connection, path: Path) -> int:
     """Write the full ledger (flag + closing line + settlement, one row per
     bet) to CSV for outside analysis. Returns the row count."""
@@ -523,7 +540,7 @@ def export_csv(conn: sqlite3.Connection, path: Path) -> int:
                 if r["closing_price"] is None
                 else f"{Decimal(r['price']) / Decimal(r['closing_price']) - 1:.6f}"
             )
-            writer.writerow({k: "" if record.get(k) is None else record[k] for k in EXPORT_COLUMNS})
+            writer.writerow({k: _cell(record.get(k)) for k in EXPORT_COLUMNS})
     return len(rows)
 
 

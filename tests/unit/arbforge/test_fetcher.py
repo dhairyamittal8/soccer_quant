@@ -456,3 +456,15 @@ class TestReserveReview2:
         from soccer_quant.arbforge.fetcher.odds_api import CreditUsage
 
         assert CreditUsage.from_headers({"x-requests-remaining": "inf"}).remaining is None
+
+
+def test_event_metadata_corrections_apply() -> None:
+    from soccer_quant.arbforge.fetcher.normalize import EventRow
+    from soccer_quant.arbforge.fetcher.store import upsert_event
+
+    conn = db.connect(":memory:")
+    t = datetime(2026, 11, 8, 15, tzinfo=UTC)
+    upsert_event(conn, EventRow("e", "soccer_epl", t, "Spurs", "Chelsea"))
+    upsert_event(conn, EventRow("e", "soccer_epl", t, "Tottenham Hotspur", "Chelsea"))
+    row = conn.execute("SELECT home_team FROM events").fetchone()
+    assert row["home_team"] == "Tottenham Hotspur"

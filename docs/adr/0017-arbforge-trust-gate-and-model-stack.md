@@ -60,7 +60,12 @@ will look good by luck.
    consuming room, the static bankroll in live sizing, prematch sweeps
    re-running after each kickoff, backtest bets sized on results still in
    play (now concurrency windows plus a 50% open-exposure cap), stale-line
-   move timing, and quarter-line settlement.
+   move timing, and quarter-line settlement. A second review found and
+   fixed: banned-submodule imports the boundary checker missed (from-imports
+   in tests, dynamic and aliased forms), Covid-restart season labels, price
+   changes dropped when `last_update` didn't move (schema v3), a credit
+   reserve a fresh process could overspend, httpx logging the key at INFO,
+   and a dashboard open to DNS rebinding.
 
 ## Consequences
 

@@ -262,6 +262,11 @@ class TestRunBacktest:
 
 
 class TestCli:
+    @pytest.mark.parametrize("flag", [["--min-bets", "10"], ["--min-train-seasons", "1"]])
+    def test_record_refuses_weakened_gate(self, flag: list[str]) -> None:
+        with pytest.raises(SystemExit):
+            main(["--csv", "x.csv", "--record", *flag])
+
     def test_synthetic_refuses_record(self) -> None:
         with pytest.raises(SystemExit):
             main(["--synthetic", "--record"])

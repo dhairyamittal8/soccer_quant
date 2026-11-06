@@ -61,6 +61,18 @@ def clv_drift(conn: sqlite3.Connection, *, window: int = 50) -> ClvDrift:
     return ClvDrift(n, all_time, recent, window, alert, msg)
 
 
+def _md(text: str) -> str:
+    """API-supplied text in a markdown table cell: escape `|`, `\\` and HTML
+    so a team name can't break the table or inject markup."""
+    return (
+        text.replace("\\", "\\\\")
+        .replace("|", "\\|")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\n", " ")
+    )
+
+
 def _pct(v: float | None, digits: int = 2) -> str:
     return "n/a" if v is None else f"{v:+.{digits}%}"
 
@@ -163,8 +175,9 @@ def build_report(
         "| Type | Match | Pick | Price | Stake | EV | Trusted |",
         "|---|---|---|---:|---:|---:|---|",
         *[
-            f"| {r['kind']} | {r['home_team']} v {r['away_team']} | {r['market']}"
-            f"{(' ' + r['point']) if r['point'] else ''} {r['outcome']} @ {r['bookmaker']} | "
+            f"| {r['kind']} | {_md(r['home_team'])} v {_md(r['away_team'])} | {r['market']}"
+            f"{(' ' + r['point']) if r['point'] else ''} {_md(r['outcome'])} @ "
+            f"{_md(r['bookmaker'])} | "
             f"{r['price']} | ${Decimal(r['stake']):.2f} | {r['expected_value']:+.2%} | "
             f"{'yes' if r['trusted'] else 'no'} |"
             for r in today

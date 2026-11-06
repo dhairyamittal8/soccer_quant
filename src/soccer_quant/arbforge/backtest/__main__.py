@@ -205,6 +205,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.synthetic and args.record:
         parser.error("--record is not allowed with --synthetic")
+    if args.record and (args.min_bets < 100 or args.min_train_seasons < 2):
+        parser.error(
+            "--record requires the default gate: --min-bets >= 100, --min-train-seasons >= 2"
+        )
     if args.holdout_season is not None and args.record:
         parser.error("--record is not allowed with --holdout-season (gate on all seasons)")
     settings = load_settings().arbforge

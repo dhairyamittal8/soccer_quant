@@ -60,7 +60,8 @@ def make_handler(
         def _host_ok(self) -> bool:
             """DNS-rebinding guard: a hostile page that resolves its own name to
             127.0.0.1 sends its own Host header. Serve loopback names only."""
-            port = self.server.server_address[1]
+            address = self.server.server_address
+            port = address[1] if isinstance(address, tuple) else 0
             host = (self.headers.get("Host") or "").strip().lower()
             return host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 

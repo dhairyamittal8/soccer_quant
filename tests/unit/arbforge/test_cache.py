@@ -68,3 +68,11 @@ def test_key_changes_with_data_names_settings_and_code(
     assert cache_key(matches, ["elo"], 3) != base
     monkeypatch.setattr(cache_mod, "_code_fingerprint", lambda: "edited-model-code")
     assert cache_key(matches, ["elo"], 2) != base
+
+
+def test_library_versions_are_part_of_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from soccer_quant.arbforge.models import cache
+
+    before = cache._code_fingerprint()
+    monkeypatch.setattr(cache, "_library_versions", lambda: [("lightgbm", "999.0")])
+    assert cache._code_fingerprint() != before

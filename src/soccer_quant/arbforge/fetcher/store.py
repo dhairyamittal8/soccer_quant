@@ -43,11 +43,12 @@ def record_fetch(
 
 
 def upsert_event(conn: sqlite3.Connection, event: EventRow) -> None:
-    # Kickoff times get rescheduled, so the latest fetch wins for event metadata.
+    # Kickoffs get rescheduled and names corrected: the latest fetch wins for event metadata.
     conn.execute(
         """INSERT INTO events (event_id, sport_key, commence_time, home_team, away_team)
            VALUES (?,?,?,?,?)
-           ON CONFLICT(event_id) DO UPDATE SET commence_time = excluded.commence_time""",
+           ON CONFLICT(event_id) DO UPDATE SET commence_time = excluded.commence_time,
+               home_team = excluded.home_team, away_team = excluded.away_team""",
         (
             event.event_id,
             event.sport_key,

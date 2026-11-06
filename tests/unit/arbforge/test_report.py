@@ -107,3 +107,10 @@ def test_cli_report(
     out = capsys.readouterr().out
     assert "wrote" in out
     assert (tmp_path / "reports").is_dir()
+
+
+def test_markdown_cells_escape_api_text() -> None:
+    from soccer_quant.arbforge.report import _md
+
+    assert _md("A|B <script>") == "A\\|B &lt;script&gt;"
+    assert _md("Plain FC") == "Plain FC"
