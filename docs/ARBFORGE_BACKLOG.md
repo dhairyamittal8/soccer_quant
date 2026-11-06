@@ -15,7 +15,11 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 6 | Stale-line / steam detection from stored snapshots (soft book lagging a Pinnacle move) | done |
 | 7 | Fixture exposure cap across simultaneous flags (risk.gate FixtureCorrelationLimit) | done |
 | 8 | Credit-aware fetch planner (sweeps + closing-line captures before kickoffs) | done |
-| 9 | Dashboard: reliability chart and CLV distribution | todo |
+| 9 | Dashboard: reliability chart and CLV distribution | done |
+| 10 | Strategy attribution in summary/dashboard (by kind, consensus source, steam/stale) | todo |
+| 11 | Exchange commission support (effective odds for exchange books in arb + EV) | todo |
+| 12 | `arbforge report`: dated markdown daily report (ledger, CLV, gates, credits) | todo |
+| 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | todo |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -26,3 +30,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:29 UTC: #6 scanner/movement: Pinnacle no-vig moves >= 2pp within 6h; EV flags tagged with the move and 'stale soft line' when the book's quote predates it. Shown in ledger reason + dashboard 'Sharp move' column.
 - 16:33 UTC: #7 per-fixture +EV exposure cap (default 10% of bankroll, open ledger exposure included, arbs excluded as hedged), applied in scan in EV order.
 - 16:35 UTC: #8 fetcher `events` (free endpoint), `plan` (closing sweeps per kickoff cluster first, prematch dropped first under budget), `due` (cron-safe, runs each planned fetch once).
+- 16:43 UTC: #9 dashboard reliability (ledger fair prob vs win rate, sized by n) + CLV histogram (beat-close share). Added backlog #10-#13.

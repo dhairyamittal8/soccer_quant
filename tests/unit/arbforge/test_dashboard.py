@@ -73,6 +73,8 @@ class TestState:
         assert gate["failed_checks"] == ["enough_bets"]
         assert gate["n_bets"] == 12
         assert len(state["recent_bets"]) == before
+        assert state["reliability"] == []  # nothing settled in this seed
+        assert state["clv_hist"] == []
         json.dumps(state)  # serializable
 
     def test_empty_database(self, tmp_path: Path) -> None:
@@ -126,3 +128,54 @@ class TestServer:
     def test_refuses_non_loopback_host(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="loopback"):
             make_server(ArbForgeSettings(db_path=tmp_path / "x.sqlite3"), host="0.0.0.0")
+
+
+def test_reliability_and_clv_histogram(tmp_path: Path) -> None:
+    from soccer_quant.arbforge.dashboard.state import clv_histogram, reliability
+
+    conn = db.connect(tmp_path / "r.sqlite3")
+    add_event(conn)
+    for n, (p, price, close, result) in enumerate(
+        [
+            (0.45, "2.30", "2.20", "win"),
+            (0.42, "2.40", "2.50", "loss"),
+            (0.25, "4.20", "4.00", "loss"),
+        ],
+        start=1,
+    ):
+        conn.execute(
+            """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
+               outcome, point, price, stake, fair_probability, expected_value,
+               probability_source, trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                db.to_iso(NOW),
+                "ev",
+                f"g{n}",
+                "e1",
+                "fd",
+                "h2h",
+                "Home",
+                "",
+                price,
+                "1",
+                p,
+                0.05,
+                "s",
+                1,
+                "t",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO bet_closing_lines VALUES (?,?,?,?)", (n, close, None, db.to_iso(NOW))
+        )
+        conn.execute(
+            "INSERT INTO bet_settlements VALUES (?,?,?,?)", (n, result, "0", db.to_iso(NOW))
+        )
+    rel = reliability(conn)
+    assert sum(b["n"] for b in rel) == 3
+    forty = next(b for b in rel if b["lower"] == pytest.approx(0.4))
+    assert forty["n"] == 2
+    assert forty["rate"] == 0.5
+    hist = clv_histogram(conn)
+    assert sum(b["n"] for b in hist) == 3
+    assert sum(b["n"] for b in hist if b["lower"] >= 0) == 2  # two bets beat the close

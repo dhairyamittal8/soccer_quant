@@ -8,12 +8,14 @@ that refreshing a browser tab can't create ledger rows.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.models.report import calibration_bins
 from soccer_quant.arbforge.oddsmath import format_american
 from soccer_quant.arbforge.paper import summarize
 from soccer_quant.arbforge.scanner import scan
@@ -53,6 +55,42 @@ def _gates(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def reliability(conn: sqlite3.Connection, bins: int = 10) -> list[dict[str, float]]:
+    """Flagged fair probability vs observed win rate on settled win/loss bets."""
+    rows = conn.execute(
+        """SELECT b.fair_probability AS p, s.result FROM paper_bets b
+           JOIN bet_settlements s USING (bet_id) WHERE s.result IN ('win','loss')"""
+    ).fetchall()
+    pairs = [(float(r["p"]), 1.0 if r["result"] == "win" else 0.0) for r in rows]
+    table, _ = calibration_bins(pairs, bins)
+    return [
+        {
+            "lower": b.lower,
+            "upper": b.upper,
+            "n": b.n,
+            "mean_p": b.mean_predicted,
+            "rate": b.observed_rate,
+        }
+        for b in table
+    ]
+
+
+def clv_histogram(conn: sqlite3.Connection, *, width: float = 0.02) -> list[dict[str, float]]:
+    """Counts of per-bet CLV (`price / closing - 1`) in `width`-wide bins."""
+    rows = conn.execute(
+        """SELECT b.price, c.closing_price FROM paper_bets b
+           JOIN bet_closing_lines c USING (bet_id)"""
+    ).fetchall()
+    counts: dict[int, int] = {}
+    for r in rows:
+        clv = float(Decimal(r["price"]) / Decimal(r["closing_price"]) - 1)
+        k = math.floor(clv / width)
+        counts[k] = counts.get(k, 0) + 1
+    return [
+        {"lower": k * width, "upper": (k + 1) * width, "n": n} for k, n in sorted(counts.items())
+    ]
 
 
 def build_state(
@@ -171,4 +209,6 @@ def build_state(
             for r in recent
         ],
         "gates": gates,
+        "reliability": reliability(conn),
+        "clv_hist": clv_histogram(conn),
     }
