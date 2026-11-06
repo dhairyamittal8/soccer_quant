@@ -39,7 +39,7 @@ from soccer_quant.arbforge.fetcher.planner import (
     mark_ran,
     plan_fetches,
 )
-from soccer_quant.arbforge.fetcher.store import ingest_events
+from soccer_quant.arbforge.fetcher.store import ingest_events, record_fetch
 from soccer_quant.arbforge.fetcher.sweep import SweepReport, odds_sweep, scores_sweep
 from soccer_quant.config.settings import load_settings
 from soccer_quant.core.exceptions import ProviderError
@@ -114,7 +114,9 @@ def _due(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSett
     return 0
 
 
-def _record(client: OddsApiClient, settings: ArbForgeSettings, out_dir: Path) -> int:
+def _record(
+    client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings, out_dir: Path
+) -> int:
     """Save one real odds response per sport as a test fixture and check it
     against the contract. The payload never contains the API key (it only
     travels in the request URL), but it is checked anyway before writing."""
@@ -123,6 +125,8 @@ def _record(client: OddsApiClient, settings: ArbForgeSettings, out_dir: Path) ->
     status = 0
     for sport in settings.sports:
         result = client.get_odds(sport, markets=settings.markets, bookmakers=settings.all_books)
+        with conn:  # credit burn is reported like any other fetch (CLAUDE.md rule 8)
+            record_fetch(conn, result, fetched_at=utc_now(), event_count=len(result.payload))
         text = json.dumps(result.payload, indent=1)
         if key and key in text:
             print(f"{sport}: REFUSED to write: payload contains the API key", file=sys.stderr)
@@ -170,19 +174,20 @@ def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -
         )
         return 0
 
+    conn = connect(settings.db_path)
     client = OddsApiClient(
         http or HttpxClient(PROVIDER_ID),
         api_key=settings.odds_api_key,
         min_credits_reserve=settings.min_credits_reserve,
+        known_remaining=last_credits_remaining(conn),
     )
-    conn = connect(settings.db_path)
     try:
         if args.command == "events":
             return _events(client, conn, settings)
         if args.command == "due":
             return _due(client, conn, settings)
         if args.command == "record":
-            return _record(client, settings, args.fixture_dir)
+            return _record(client, conn, settings, args.fixture_dir)
         sweep = odds_sweep if args.command == "odds" else scores_sweep
         report = sweep(client, conn, settings)
     finally:

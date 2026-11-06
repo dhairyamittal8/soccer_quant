@@ -395,3 +395,64 @@ class TestQuotePriceKey:
                ORDER BY o.fetched_at DESC LIMIT 1"""
         ).fetchone()
         assert latest["price"] == "2.4"
+
+
+class TestReserveReview2:
+    """Review round 2 #4 and #5."""
+
+    def test_seeded_remaining_blocks_first_call(self) -> None:
+        http = FakeHttp([(200, [], 4)])
+        c = OddsApiClient(http, api_key=SecretStr(KEY), min_credits_reserve=50, known_remaining=10)
+        with pytest.raises(CreditReserveError):
+            c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])
+        assert http.calls == []
+
+    def test_guard_counts_the_next_calls_cost(self) -> None:
+        books = [f"b{i}" for i in range(12)]  # 2 groups x 3 markets = 6 credits
+        c = OddsApiClient(
+            FakeHttp([(200, [], 51)]),
+            api_key=SecretStr(KEY),
+            min_credits_reserve=50,
+            known_remaining=57,
+        )
+        c.get_odds("soccer_epl", markets=["h2h"], bookmakers=["draftkings"])  # 57-1 >= 50
+        with pytest.raises(CreditReserveError, match="6 for this call"):
+            c.get_odds("soccer_epl", markets=["h2h", "totals", "btts"], bookmakers=books)
+
+    def test_cli_seeds_from_db_and_record_logs_credits(
+        self,
+        tmp_path: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        dbp = tmp_path / "af.sqlite3"
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", KEY)
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(dbp))
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl"]')
+        assert (
+            main(["record", "--fixture-dir", str(tmp_path / "fx")], http=FakeHttp([(200, [], 300)]))
+            == 0
+        )
+        conn = db.connect(dbp)
+        row = conn.execute("SELECT endpoint, credits_remaining FROM api_fetches").fetchone()
+        assert (row["endpoint"], row["credits_remaining"]) == ("odds", 300)
+        conn.execute("UPDATE api_fetches SET credits_remaining = 10")  # plain table
+        conn.commit()
+        conn.close()
+        http = FakeHttp([(200, [], 5)])
+        assert main(["odds"], http=http) == 1
+        assert http.calls == []
+        assert "credit reserve" in capsys.readouterr().err
+
+    def test_httpx_logger_never_logs_key_urls_at_info(self) -> None:
+        import logging
+
+        logging.getLogger("httpx").setLevel(logging.NOTSET)
+        client(FakeHttp([]))
+        assert logging.getLogger("httpx").level == logging.WARNING
+        assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+    def test_infinite_header_is_ignored(self) -> None:
+        from soccer_quant.arbforge.fetcher.odds_api import CreditUsage
+
+        assert CreditUsage.from_headers({"x-requests-remaining": "inf"}).remaining is None

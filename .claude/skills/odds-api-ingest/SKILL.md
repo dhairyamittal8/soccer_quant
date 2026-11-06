@@ -56,9 +56,12 @@ minutes would use a month's quota in about a day. Defaults:
 1. **Pre-match sweep**, a few times a day, for events starting within 72h.
 2. **Closing sweep**: one call per league about 5 minutes before the
    earliest kickoff. This captures the closing line for the paper-ledger CLV.
-3. Hard stop: if `x-requests-remaining` falls below
-   `arbforge.min_credits_reserve` (default 50), refuse further odds calls and
-   say so loudly.
+3. Hard stop: refuse a paid call (and say so loudly) if the last known
+   `x-requests-remaining` minus that call's cost would fall below
+   `arbforge.min_credits_reserve` (default 50). Seed the client from the
+   DB's last `credits_remaining` so the stop holds from a fresh process's
+   first call, and log every paid call (including `record`) to
+   `api_fetches`.
 4. Prefer `bookmakers=` with ≤10 keys (US books plus `pinnacle` as the sharp
    reference) over multiple `regions`.
 

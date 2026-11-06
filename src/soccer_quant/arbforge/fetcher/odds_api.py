@@ -6,9 +6,12 @@ CLAUDE.md hard rules enforced here:
 - The key travels as the `apiKey` query parameter (the API's own scheme).
   It is never logged, and `redact_url` scrubs it from any URL this module
   surfaces (for example the response URL the transport reports back).
-- The credit reserve is a hard stop: once a response reports
-  `x-requests-remaining` below the reserve, every later odds call raises
-  `CreditReserveError` until the process restarts with a fresh budget.
+- The credit reserve is a hard stop: a paid call is refused with
+  `CreditReserveError` if the last known `x-requests-remaining` (from this
+  process, or seeded from the DB's last fetch) minus the call's cost would
+  fall below the reserve.
+- httpx logs request URLs (with the key) at INFO, so its loggers are capped
+  at WARNING when a client is created.
 
 Quota accounting follows the API's documented scheme (see the
 `odds-api-ingest` skill). Every response carries `x-requests-remaining`,
@@ -18,6 +21,8 @@ Quota accounting follows the API's documented scheme (see the
 from __future__ import annotations
 
 import json
+import logging
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -40,6 +45,18 @@ PROVIDER_ID = "the_odds_api"
 _REDACTED = "REDACTED"
 
 
+_TRANSPORT_LOGGERS = ("httpx", "httpcore")
+
+
+def _quiet_transport_loggers() -> None:
+    """httpx logs `HTTP Request: GET ...?apiKey=<key>` at INFO. Cap it."""
+    for name in _TRANSPORT_LOGGERS:
+        logger = logging.getLogger(name)
+        # Explicit even when NOTSET: a root logger set to INFO later would leak.
+        if logger.level < logging.WARNING:
+            logger.setLevel(logging.WARNING)
+
+
 class CreditReserveError(ProviderUnavailableError):
     """Refused to spend credits: the remaining quota is below the configured reserve."""
 
@@ -60,7 +77,7 @@ def _int_header(headers: Mapping[str, str], name: str) -> int | None:
         return None
     try:
         return int(float(raw))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -100,7 +117,10 @@ class OddsApiClient:
         *,
         api_key: SecretStr,
         min_credits_reserve: int,
+        known_remaining: int | None = None,
     ) -> None:
+        """`known_remaining`: the last `credits_remaining` on record (the DB),
+        so the reserve holds from the first call of a fresh process."""
         if not api_key.get_secret_value():
             raise ConfigurationError(
                 "SOCCER_QUANT_ARBFORGE__ODDS_API_KEY is not set; put it in .env (never commit it)"
@@ -108,17 +128,19 @@ class OddsApiClient:
         self._http = http
         self._api_key = api_key
         self._reserve = min_credits_reserve
-        self._last_remaining: int | None = None
+        self._last_remaining: int | None = known_remaining
+        _quiet_transport_loggers()
 
     @property
     def last_remaining(self) -> int | None:
         return self._last_remaining
 
-    def _guard_budget(self) -> None:
-        if self._last_remaining is not None and self._last_remaining < self._reserve:
+    def _guard_budget(self, cost: int) -> None:
+        remaining = self._last_remaining
+        if remaining is not None and remaining - cost < self._reserve:
             raise CreditReserveError(
-                f"credit reserve reached: {self._last_remaining} remaining < reserve "
-                f"{self._reserve}; refusing further odds calls",
+                f"credit reserve reached: {remaining} remaining - {cost} for this call < "
+                f"reserve {self._reserve}; refusing further paid calls",
                 provider_id=PROVIDER_ID,
             )
 
@@ -170,7 +192,7 @@ class OddsApiClient:
         """
         if not markets or not bookmakers:
             raise ValueError("markets and bookmakers must be non-empty")
-        self._guard_budget()
+        self._guard_budget(len(markets) * math.ceil(len(bookmakers) / 10))
         return self._get(
             "odds",
             sport_key,
@@ -187,7 +209,7 @@ class OddsApiClient:
         """Recent completed and live scores, used to settle the paper ledger."""
         if not 1 <= days_from <= 3:
             raise ValueError("days_from must be in [1, 3]")
-        self._guard_budget()
+        self._guard_budget(2)  # scores with daysFrom cost 2 credits
         return self._get(
             "scores",
             sport_key,
