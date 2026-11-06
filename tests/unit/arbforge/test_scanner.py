@@ -83,8 +83,20 @@ class TestLoadBooks:
     ) -> None:
         add_book(conn, "draftkings", {"Over": "1.9"}, market="totals", point="2.5")
         add_book(conn, "draftkings", {"Under": "1.9"}, market="totals", point="3.5")
-        add_book(conn, "draftkings", {"Yes": "1.8", "No": "2.0"}, market="btts")
+        add_book(conn, "draftkings", {"Yes": "1.8"}, market="btts")  # one-sided: incomplete
+        add_book(conn, "draftkings", {"Home": "1.9", "Away": "1.9"}, market="spreads", point="-1")
         assert books(conn) == []
+
+    def test_btts_books_and_arb(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", {"Yes": "2.10", "No": "1.75"}, market="btts")
+        add_book(conn, "fanduel", {"Yes": "1.80", "No": "2.10"}, market="btts")
+        bs = books(conn)
+        assert {b.outcomes for b in bs} == {("Yes", "No")}
+        (arb,) = find_arbs(bs, S)
+        assert [(leg.outcome, leg.bookmaker) for leg in arb.legs] == [
+            ("Yes", "draftkings"),
+            ("No", "fanduel"),
+        ]
 
 
 class TestArbs:

@@ -82,12 +82,21 @@ def test_small_moves_and_no_sharp_books(conn: sqlite3.Connection) -> None:
     assert sharp_moves(conn, now=NOW, sharp_books=()) == []
 
 
-def test_single_snapshot_and_unknown_market(conn: sqlite3.Connection) -> None:
+def test_single_snapshot_unknown_market_and_btts(conn: sqlite3.Connection) -> None:
     add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"), at=NOW - timedelta(minutes=5))
-    add_book(
-        conn, "pinnacle", {"Yes": "1.8", "No": "2.0"}, market="btts", at=NOW - timedelta(minutes=50)
-    )
-    add_book(
-        conn, "pinnacle", {"Yes": "1.5", "No": "2.6"}, market="btts", at=NOW - timedelta(minutes=5)
-    )
+    for at, home in ((50, "1.80"), (5, "1.50")):
+        add_book(
+            conn,
+            "pinnacle",
+            {"Home": home, "Away": "2.0"},
+            market="spreads",
+            point="-1",
+            at=NOW - timedelta(minutes=at),
+        )
     assert sharp_moves(conn, now=NOW, sharp_books=("pinnacle",)) == []
+    for at, yes, no in ((50, "1.80", "2.00"), (5, "1.50", "2.60")):
+        add_book(
+            conn, "pinnacle", {"Yes": yes, "No": no}, market="btts", at=NOW - timedelta(minutes=at)
+        )
+    moves = sharp_moves(conn, now=NOW, sharp_books=("pinnacle",))
+    assert {(m.market, m.outcome) for m in moves} == {("btts", "Yes"), ("btts", "No")}

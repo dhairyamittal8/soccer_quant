@@ -263,6 +263,9 @@ def bet_result(
     if market == "h2h":
         winner = home if home_goals > away_goals else away if away_goals > home_goals else DRAW
         return "win" if outcome == winner else "loss"
+    if market == "btts" and outcome in ("Yes", "No"):
+        both = home_goals > 0 and away_goals > 0
+        return "win" if both == (outcome == "Yes") else "loss"
     if market == "totals" and point:
         line = Decimal(point)
         total = Decimal(home_goals + away_goals)

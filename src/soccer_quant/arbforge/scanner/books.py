@@ -62,6 +62,8 @@ def expected_outcomes(market: str, event: EventInfo) -> tuple[str, ...] | None:
         return (event.home_team, DRAW, event.away_team)
     if market == "totals":
         return ("Over", "Under")
+    if market == "btts":
+        return ("Yes", "No")
     return None
 
 

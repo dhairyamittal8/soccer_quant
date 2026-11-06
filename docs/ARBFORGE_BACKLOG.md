@@ -25,7 +25,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 16 | Monte Carlo risk-of-ruin of the current staking on bootstrapped paper/backtest bets | done |
 | 17 | Per-book softness ranking (where edges come from) in backtest + ledger | done |
 | 18 | Nested walk-forward tuning of Elo K / home advantage | done |
-| 19 | BTTS market: scanner outcomes Yes/No + scoreline-model P(BTTS) in walk-forward/replay (when data has it) | todo |
+| 19 | BTTS market: scanner outcomes Yes/No + scoreline-model P(BTTS) in walk-forward/replay (when data has it) | done (live only) |
 | 20 | `arbforge export`: CSV export of ledger (+ closing, settlement) for analysis | done |
 | 21 | Backtest prediction cache keyed by data hash (fast reruns) | todo |
 | 22 | Docs overhaul: ARBFORGE.md feature map + README section | todo |
@@ -49,3 +49,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:55 UTC: #17 book softness ranking vs Pinnacle no-vig close in backtest report; book:<name> attribution segment in ledger.
 - 16:56 UTC: #18 elo_tuned: nested (inner fold = last training season) grid over K/HFA/carryover. Synthetic: ~equal to default Elo (defaults were already reasonable; no overfitting).
 - 17:05 UTC: #20 `arbforge export` -> data/exports/ledger.csv (flag + close + CLV + settlement per bet).
+- 17:07 UTC: #19 BTTS in scanner (arbs/EV/steam) + settlement; enable via SOCCER_QUANT_ARBFORGE__MARKETS. No backtest: football-data CSVs carry no BTTS odds.

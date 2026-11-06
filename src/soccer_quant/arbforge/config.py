@@ -59,6 +59,8 @@ class ArbForgeSettings(BaseModel):
 
     sports: tuple[str, ...] = DEFAULT_SPORTS
     markets: tuple[str, ...] = ("h2h", "totals")
+    """Odds API markets per sweep. Add "btts" (both teams to score) for
+    scanner + settlement support. Each market costs credits on every sweep."""
     bettable_books: tuple[str, ...] = DEFAULT_BETTABLE_BOOKS
     sharp_books: tuple[str, ...] = DEFAULT_SHARP_BOOKS
 

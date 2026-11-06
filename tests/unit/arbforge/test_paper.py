@@ -47,7 +47,11 @@ class TestBetResult:
             ("totals", "Over", "2.5", 2, 1, "win"),
             ("totals", "Under", "2.5", 2, 1, "loss"),
             ("totals", "Under", "3", 2, 1, "push"),
-            ("btts", "Yes", "", 1, 1, "void"),
+            ("btts", "Yes", "", 1, 1, "win"),
+            ("btts", "No", "", 1, 1, "loss"),
+            ("btts", "No", "", 2, 0, "win"),
+            ("btts", "Maybe", "", 2, 0, "void"),
+            ("spreads", "Home", "-1", 2, 0, "void"),
         ],
     )
     def test_results(
