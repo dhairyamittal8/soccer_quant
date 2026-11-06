@@ -17,7 +17,7 @@ install: ## Create the venv and install all dependencies (incl. dev).
 
 lint: ## Lint (no fixes applied).
 	uv run ruff check .
-	uv run python scripts/check_nautilus_import_boundary.py
+	uv run python scripts/check_third_party_boundaries.py
 
 lint-fix: ## Lint and apply autofixes.
 	uv run ruff check --fix .

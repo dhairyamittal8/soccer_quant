@@ -39,6 +39,17 @@ the existing platform: `pricing/`, `risk/`, `models/`, `backtest/`, and
    use recorded JSON fixtures and a fake `HttpClient`.
 8. **Report honestly.** Show losing folds, arbs killed by rounding, API credit
    burn, and small-sample warnings. Don't hide them.
+9. **Third-party libraries (ADR-0016), enforced by
+   `scripts/check_third_party_boundaries.py` in `make lint`:**
+   - `nautilus_trader` only under `integrations/nautilus/`, and **never**
+     `nautilus_trader.adapters` or `nautilus_trader.live`. It is for
+     backtesting only.
+   - `sportsbet` (sports-betting) only under `integrations/sportsbet/`, and
+     **never** `sportsbet.execution`, `sportsbet.mcp`, or `sportsbet.cli`.
+     Never install its `[execution]` extra. Never `load_*` a pickle you
+     didn't create.
+   - Never import `WagerBrain`. Use `arbforge/oddsmath.py`. Its Kelly is
+     sign-flipped.
 
 ## Engineering conventions (inherited from the repo)
 
