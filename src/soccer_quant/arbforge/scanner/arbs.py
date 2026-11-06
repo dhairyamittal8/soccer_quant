@@ -12,6 +12,7 @@ re-checks profit. An arb that dies after rounding is still reported, with
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.scanner.books import EventInfo, MarketBook, group_by_market
@@ -32,10 +33,25 @@ class ArbOpportunity:
     point: str
     legs: tuple[ArbLeg, ...]
     sizing: ArbStakes
+    suspect: tuple[str, ...] = ()
+    """Outcomes whose leg price looks like a palpable error (likely voided)."""
 
     @property
     def margin(self) -> float:
         return self.sizing.theoretical_margin
+
+
+def palpable_legs(legs: list[ArbLeg], group: list[MarketBook], deviation: float) -> tuple[str, ...]:
+    """Outcomes whose leg implied probability is `deviation` (relative) below
+    the median implied probability across every book quoting the market."""
+    out = []
+    for leg in legs:
+        implied = [float(1 / b.price_of(leg.outcome)) for b in group]
+        consensus = median(implied)
+        mine = float(1 / leg.price_book.price_of(leg.outcome))
+        if len(implied) >= 3 and mine < consensus * (1 - deviation):
+            out.append(leg.outcome)
+    return tuple(out)
 
 
 def find_arbs(books: list[MarketBook], settings: ArbForgeSettings) -> list[ArbOpportunity]:
@@ -62,6 +78,7 @@ def find_arbs(books: list[MarketBook], settings: ArbForgeSettings) -> list[ArbOp
                 point=point,
                 legs=tuple(legs),
                 sizing=sizing,
+                suspect=palpable_legs(legs, group, settings.palpable_deviation),
             )
         )
     return sorted(found, key=lambda a: a.margin, reverse=True)

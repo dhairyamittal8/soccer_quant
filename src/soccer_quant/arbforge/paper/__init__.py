@@ -124,12 +124,17 @@ def log_scan(conn: sqlite3.Connection, result: ScanResult, *, ev_trusted: bool) 
                     outcome=leg.outcome,
                     point=arb.point,
                     price=price,
-                    stake=stake if arb.sizing.alive else _ZERO,
+                    stake=stake if arb.sizing.alive and not arb.suspect else _ZERO,
                     fair_probability=float((Decimal(1) / price) / total_inverse),
                     expected_value=arb.margin,
                     source="arb",
-                    trusted=arb.sizing.alive,
-                    reason=f"arb margin {arb.margin:.4%}; {arb.sizing.reason}",
+                    trusted=arb.sizing.alive and not arb.suspect,
+                    reason=f"arb margin {arb.margin:.4%}; {arb.sizing.reason}"
+                    + (
+                        f"; SUSPECT palpable error on {', '.join(arb.suspect)} (likely voided)"
+                        if arb.suspect
+                        else ""
+                    ),
                 )
                 new, dup = (new + 1, dup) if inserted else (new, dup + 1)
         for i, bet in enumerate(result.ev_bets):
@@ -155,13 +160,14 @@ def log_scan(conn: sqlite3.Connection, result: ScanResult, *, ev_trusted: bool) 
                 outcome=bet.outcome,
                 point=bet.point,
                 price=bet.price,
-                stake=bet.sizing.stake,
+                stake=_ZERO if bet.suspect else bet.sizing.stake,
                 fair_probability=bet.fair_probability,
                 expected_value=bet.expected_value,
                 source=bet.consensus_source,
-                trusted=ev_trusted,
+                trusted=ev_trusted and not bet.suspect,
                 reason=f"EV {bet.expected_value:.2%} vs {bet.consensus_source}; "
-                f"{bet.sizing.reason}{steam}",
+                f"{bet.sizing.reason}{steam}"
+                + ("; SUSPECT implausible EV (stale/erroneous price)" if bet.suspect else ""),
             )
             new, dup = (new + 1, dup) if inserted else (new, dup + 1)
     return LogReport(new_bets=new, duplicates=dup)

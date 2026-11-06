@@ -262,3 +262,38 @@ class TestExchangeCommission:
 
         with pytest.raises(ValidationError):
             ArbForgeSettings(commissions={"x": 1.5})
+
+
+class TestPalpableGuard:
+    def test_far_off_leg_marks_arb_suspect(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "draftkings", h2h("2.10", "3.40", "3.60"))
+        add_book(conn, "fanduel", h2h("2.05", "3.45", "3.70"))
+        add_book(conn, "betmgm", h2h("2.10", "3.50", "9.00"))  # Away 9.00 vs ~3.7 everywhere
+        (arb,) = scan(conn, S, now=NOW).arbs
+        assert arb.suspect == ("Away",)
+
+    def test_normal_arb_not_suspect(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.30", "3.30", "3.20"))
+        add_book(conn, "fanduel", h2h("2.00", "4.20", "3.10"))
+        add_book(conn, "betmgm", h2h("2.10", "3.40", "4.00"))
+        (arb,) = scan(conn, S, now=NOW).arbs
+        assert arb.suspect == ()
+
+    def test_suspect_flags_logged_with_zero_stake(self, conn: sqlite3.Connection) -> None:
+        from soccer_quant.arbforge.paper import log_scan
+
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "draftkings", h2h("2.10", "3.40", "3.60"))
+        add_book(conn, "fanduel", h2h("2.05", "3.45", "3.70"))
+        add_book(conn, "betmgm", h2h("2.10", "3.50", "9.00"))
+        result = scan(conn, S, now=NOW)
+        implausible = [b for b in result.ev_bets if b.suspect]
+        assert implausible  # Away @ 9.00 is EV > 25% vs Pinnacle
+        log_scan(conn, result, ev_trusted=True)
+        rows = conn.execute(
+            "SELECT kind, stake, trusted, reason FROM paper_bets WHERE reason LIKE '%SUSPECT%'"
+        ).fetchall()
+        assert {r["kind"] for r in rows} == {"arb", "ev"}
+        assert all(Decimal(r["stake"]) == 0 for r in rows)
+        assert all(r["trusted"] == 0 for r in rows)

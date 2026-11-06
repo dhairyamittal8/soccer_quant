@@ -94,6 +94,14 @@ class ArbForgeSettings(BaseModel):
     min_ev: float = Field(default=0.02, ge=0.0)
     """Minimum expected value per unit staked before a +EV bet is flagged."""
     min_arb_margin: float = Field(default=0.005, ge=0.0)
+    palpable_deviation: float = Field(default=0.30, gt=0.0, lt=1.0)
+    """A leg whose implied probability is this much (relative) below the
+    median of all books' implied probabilities for that outcome is treated
+    as a likely palpable error. Books void those bets, so it is logged as
+    `suspect` with stake 0."""
+    max_plausible_ev: float = Field(default=0.25, gt=0.0)
+    """+EV above this is far more likely a stale or erroneous price than a
+    real edge, so it is flagged `suspect` and logged with stake 0."""
     """Minimum guaranteed return (`1/S - 1`) before an arb is flagged."""
     min_consensus_books: int = Field(default=3, ge=1)
     """Books needed for the fallback consensus when no sharp book quotes the

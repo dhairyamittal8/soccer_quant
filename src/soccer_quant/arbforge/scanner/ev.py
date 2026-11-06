@@ -47,6 +47,8 @@ class EvOpportunity:
     evaluation: ExpectedValue
     consensus_source: str
     sizing: StakeDecision
+    suspect: bool = False
+    """EV above `max_plausible_ev`: more likely a stale or erroneous price."""
 
     @property
     def expected_value(self) -> float:
@@ -109,6 +111,7 @@ def find_ev_bets(books: list[MarketBook], settings: ArbForgeSettings) -> list[Ev
                         evaluation=evaluation,
                         consensus_source=consensus.source,
                         sizing=size_ev_bet(evaluation, settings),
+                        suspect=evaluation.expected_value > settings.max_plausible_ev,
                     )
                 )
     return sorted(found, key=lambda o: o.expected_value, reverse=True)

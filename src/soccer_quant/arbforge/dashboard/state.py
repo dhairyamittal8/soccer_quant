@@ -134,7 +134,8 @@ def build_state(
                 "kickoff": a.event.commence_time.isoformat(),
                 "market": a.market + (f" {a.point}" if a.point else ""),
                 "margin": a.margin,
-                "alive": a.sizing.alive,
+                "alive": a.sizing.alive and not a.suspect,
+                "suspect": list(a.suspect),
                 "reason": a.sizing.reason,
                 "profit": _num(a.sizing.worst_case_profit),
                 "legs": [
@@ -164,6 +165,7 @@ def build_state(
                 "source": b.consensus_source,
                 "stake": float(b.sizing.stake),
                 "reason": b.sizing.reason,
+                "suspect": b.suspect,
                 "steam": (
                     None
                     if (tag := result.steam.get(i)) is None

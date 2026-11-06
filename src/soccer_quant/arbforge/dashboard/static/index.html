@@ -242,7 +242,8 @@ function render(s) {
     {label: "Margin", num: true, get: r => pct(r.margin, 2)},
     {label: "Legs (book @ price → stake)", get: r => r.legs.map(l => `${l.outcome}: ${l.book} @ ${odds(l)} → ${money(l.stake)}`).join(" · ")},
     {label: "Guaranteed", num: true, get: r => r.alive ? money(r.profit) : "-"},
-    {label: "Status", get: r => r.alive ? tag("alive", "ok") : tag(r.reason, "bad")},
+    {label: "Status", get: r => r.suspect && r.suspect.length ? tag("suspect: palpable error?", "bad")
+      : r.alive ? tag("alive", "ok") : tag(r.reason, "bad")},
   ], s.arbs, "No arbs in the current odds."));
 
   $("ev").replaceChildren(table([
@@ -257,7 +258,8 @@ function render(s) {
     {label: "Consensus", get: r => r.source},
     {label: "Sharp move", num: true, get: r => r.steam ? pct(r.steam.delta, 1) + (r.steam.stale ? " stale" : "") : "-",
      tone: r => r.steam && r.steam.stale ? "pos" : ""},
-    {label: "Note", get: r => r.stake > 0 ? (s.ev_trusted ? "" : tag("untrusted", "bad")) : r.reason},
+    {label: "Note", get: r => r.suspect ? tag("suspect: implausible EV", "bad")
+      : r.stake > 0 ? (s.ev_trusted ? "" : tag("untrusted", "bad")) : r.reason},
   ], s.ev_bets, "No +EV prices above the threshold right now."));
 
   $("attribution").replaceChildren(table([
