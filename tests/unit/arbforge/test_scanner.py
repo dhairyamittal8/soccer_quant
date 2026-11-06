@@ -208,3 +208,57 @@ class TestFixtureExposure:
         assert open_exposure(conn)["e1"] == first.ev_bets[0].sizing.stake
         again = scan(conn, S, now=NOW + timedelta(minutes=1))
         assert again.ev_bets[0].sizing.stake == first.ev_bets[0].sizing.stake
+
+
+class TestExchangeCommission:
+    def settings(self) -> ArbForgeSettings:
+        return ArbForgeSettings(bettable_books=("draftkings", "betfair_ex_uk"), min_arb_margin=0.0)
+
+    def test_commission_kills_a_fake_arb(self, conn: sqlite3.Connection) -> None:
+        # Raw 2.02 / 2.02: S = 0.990, a 1% arb. Net of 5% commission the exchange leg
+        # is 1.969, so S = 1.003: no arb.
+        add_book(
+            conn, "draftkings", {"Over": "2.02", "Under": "1.80"}, market="totals", point="2.5"
+        )
+        add_book(
+            conn, "betfair_ex_uk", {"Over": "1.85", "Under": "2.02"}, market="totals", point="2.5"
+        )
+        no_comm = self.settings().model_copy(update={"commissions": {}})
+        assert find_arbs(load_books(conn, now=NOW, max_quote_age=timedelta(minutes=30)), no_comm)
+        books = load_books(
+            conn,
+            now=NOW,
+            max_quote_age=timedelta(minutes=30),
+            commissions=self.settings().commissions,
+        )
+        exchange = next(b for b in books if b.bookmaker == "betfair_ex_uk")
+        assert exchange.price_of("Under") == Decimal("1.9690")
+        assert find_arbs(books, self.settings()) == []
+        assert scan(conn, self.settings(), now=NOW).arbs == ()
+
+    def test_logged_and_closing_prices_are_net(self, conn: sqlite3.Connection) -> None:
+        from soccer_quant.arbforge.paper import capture_closing_lines, log_scan
+
+        from .helpers import KICKOFF
+
+        settings = ArbForgeSettings(bettable_books=("betfair_ex_uk",), min_consensus_books=1)
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "betfair_ex_uk", h2h("2.70", "3.40", "3.50"))
+        result = scan(conn, settings, now=NOW)
+        log_scan(conn, result, ev_trusted=False)
+        logged = conn.execute(
+            "SELECT price FROM paper_bets WHERE bookmaker='betfair_ex_uk'"
+        ).fetchone()
+        assert Decimal(logged["price"]) == Decimal("2.6150")  # 1 + 0.95 * 1.70
+        add_book(
+            conn, "betfair_ex_uk", h2h("2.70", "3.40", "3.50"), at=KICKOFF - timedelta(minutes=5)
+        )
+        capture_closing_lines(conn, settings, now=KICKOFF + timedelta(minutes=1))
+        close = conn.execute("SELECT closing_price FROM bet_closing_lines").fetchone()
+        assert Decimal(close["closing_price"]) == Decimal(logged["price"])  # same basis, CLV 0
+
+    def test_invalid_commission(self) -> None:
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            ArbForgeSettings(commissions={"x": 1.5})

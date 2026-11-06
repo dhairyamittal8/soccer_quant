@@ -42,7 +42,10 @@ class ScanResult:
 
 def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime) -> ScanResult:
     books = load_books(
-        conn, now=now, max_quote_age=timedelta(minutes=settings.max_quote_age_minutes)
+        conn,
+        now=now,
+        max_quote_age=timedelta(minutes=settings.max_quote_age_minutes),
+        commissions=settings.commissions,
     )
     ev_bets = _cap_fixture_exposure(conn, find_ev_bets(books, settings), settings)
     moves = sharp_moves(conn, now=now, sharp_books=settings.sharp_books)

@@ -77,6 +77,20 @@ class ArbForgeSettings(BaseModel):
     min_bet: Decimal = Field(default=Decimal("1.00"), gt=Decimal("0"))
     stake_step: Decimal = Field(default=Decimal("0.50"), gt=Decimal("0"))
 
+    commissions: dict[str, float] = Field(
+        default_factory=lambda: {
+            "betfair_ex_uk": 0.05,
+            "betfair_ex_eu": 0.05,
+            "betfair_ex_au": 0.05,
+            "matchbook": 0.02,
+            "smarkets": 0.02,
+        }
+    )
+    """Commission on net winnings per exchange book. Only relevant if an
+    exchange is in `bettable_books`: its quoted odds are converted to
+    effective odds `1 + (1-c)(d-1)` (`oddsmath.commission_adjusted`)
+    before any arb or EV maths, so commission can't manufacture an edge."""
+
     min_ev: float = Field(default=0.02, ge=0.0)
     """Minimum expected value per unit staked before a +EV bet is flagged."""
     min_arb_margin: float = Field(default=0.005, ge=0.0)
@@ -93,6 +107,8 @@ class ArbForgeSettings(BaseModel):
     def _check(self) -> Self:
         if self.min_bet % self.stake_step != 0:
             raise ValueError("min_bet must be a multiple of stake_step")
+        if any(not 0.0 <= c < 1.0 for c in self.commissions.values()):
+            raise ValueError("commissions must be in [0, 1)")
         if set(self.bettable_books) & set(self.sharp_books):
             raise ValueError("a book cannot be both bettable and sharp-reference-only")
         return self

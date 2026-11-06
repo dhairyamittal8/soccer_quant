@@ -29,6 +29,7 @@ from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import from_iso, to_iso
 from soccer_quant.arbforge.fetcher.normalize import DRAW
 from soccer_quant.arbforge.scanner import ScanResult, group_by_market, load_books, sharp_consensus
+from soccer_quant.arbforge.scanner.books import effective_price
 from soccer_quant.risk.metrics import maximum_drawdown
 
 _ZERO = Decimal("0")
@@ -218,7 +219,10 @@ def capture_closing_lines(
                 "INSERT INTO bet_closing_lines VALUES (?,?,?,?)",
                 (
                     b["bet_id"],
-                    row["price"],
+                    # Same basis as the logged price: net of exchange commission.
+                    str(
+                        effective_price(Decimal(row["price"]), b["bookmaker"], settings.commissions)
+                    ),
                     None if fair_map is None else fair_map.get(b["outcome"]),
                     to_iso(now),
                 ),

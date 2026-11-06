@@ -17,12 +17,14 @@ Staleness rules (CLAUDE.md rule 8: report, don't guess):
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 from soccer_quant.arbforge.db import from_iso, to_iso
 from soccer_quant.arbforge.fetcher.normalize import DRAW
+from soccer_quant.arbforge.oddsmath import commission_adjusted
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,17 +65,30 @@ def expected_outcomes(market: str, event: EventInfo) -> tuple[str, ...] | None:
     return None
 
 
+def effective_price(
+    price: Decimal, bookmaker: str, commissions: Mapping[str, float] | None
+) -> Decimal:
+    rate = (commissions or {}).get(bookmaker)
+    if not rate:
+        return price
+    return commission_adjusted(price, Decimal(str(rate))).quantize(Decimal("0.0001"))
+
+
 def load_books(
     conn: sqlite3.Connection,
     *,
     now: datetime,
     max_quote_age: timedelta,
     as_of: datetime | None = None,
+    commissions: Mapping[str, float] | None = None,
 ) -> list[MarketBook]:
     """Latest complete, fresh book per (event, market, point, bookmaker).
 
     `as_of` (defaults to `now`) limits quotes to those fetched at or before it.
     The paper ledger uses this to reconstruct the closing line at kickoff.
+
+    `commissions` converts exchange prices to effective (net-of-commission)
+    odds. The returned `prices` are what a paper bet would actually be worth.
     """
     cutoff_time = as_of or now
     rows = conn.execute(
@@ -135,7 +150,10 @@ def load_books(
                 point=point,
                 bookmaker=bookmaker,
                 outcomes=wanted,
-                prices=tuple(Decimal(by_outcome[o]["price"]) for o in wanted),
+                prices=tuple(
+                    effective_price(Decimal(by_outcome[o]["price"]), bookmaker, commissions)
+                    for o in wanted
+                ),
                 oldest_update=min(updates),
                 fetched_at=max(from_iso(by_outcome[o]["fetched_at"]) for o in wanted),
             )
