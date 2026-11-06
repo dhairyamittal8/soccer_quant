@@ -1,25 +1,42 @@
-"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores}`.
+"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores,events,plan,due}`.
 
 - `cost`: print the estimated credits per odds sweep. Makes no network call.
 - `odds`: run one odds sweep into the SQLite store.
 - `scores`: fetch recent final scores, used to settle the paper ledger.
+- `events`: refresh kickoff times from the **free** events endpoint (no credits).
+- `plan`: show the credit-aware fetch schedule (closing sweeps first).
+- `due`: run the planned fetches that are due now. Point cron at this
+  every ~5 minutes: `*/5 * * * * uv run python -m soccer_quant.arbforge.fetcher due`.
 
-To repeat, schedule it externally (cron etc.) per the budget rules in the
-`odds-api-ingest` skill. There is no built-in tight loop, deliberately: an
-accidental 30-second loop would burn a month of credits in minutes.
+There is no built-in tight loop, deliberately: an accidental 30-second loop
+would burn a month of credits in minutes. Use `due` from cron instead: it
+spends credits only on planned, budgeted fetches, each run once.
 """
 
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 
 from soccer_quant.arbforge.config import ArbForgeSettings
-from soccer_quant.arbforge.db import connect
+from soccer_quant.arbforge.db import connect, utc_now
+from soccer_quant.arbforge.fetcher.normalize import normalize_events
 from soccer_quant.arbforge.fetcher.odds_api import PROVIDER_ID, OddsApiClient
+from soccer_quant.arbforge.fetcher.planner import (
+    FetchPlan,
+    due_fetches,
+    kickoffs_from_db,
+    last_credits_remaining,
+    mark_ran,
+    plan_fetches,
+)
+from soccer_quant.arbforge.fetcher.store import ingest_events
 from soccer_quant.arbforge.fetcher.sweep import SweepReport, odds_sweep, scores_sweep
 from soccer_quant.config.settings import load_settings
+from soccer_quant.core.exceptions import ProviderError
 from soccer_quant.data.providers.http import HttpClient, HttpxClient
 
 
@@ -38,11 +55,69 @@ def _print_report(report: SweepReport) -> None:
         print("STOPPED: credit reserve reached", file=sys.stderr)
 
 
+def _plan(conn: sqlite3.Connection, settings: ArbForgeSettings) -> FetchPlan:
+    now = utc_now()
+    return plan_fetches(
+        kickoffs_from_db(conn, now=now),
+        now=now,
+        settings=settings,
+        credits_remaining=last_credits_remaining(conn),
+    )
+
+
+def _print_plan(plan: FetchPlan) -> None:
+    for f in plan.fetches:
+        print(f"{f.at.isoformat()}  {f.sport_key:<28} {f.kind:<9} ~{f.credits} credits")
+    print(f"planned={len(plan.fetches)} credits~{plan.credits} budget={plan.budget}")
+    for f in plan.dropped:
+        print(f"DROPPED (budget) {f.at.isoformat()} {f.sport_key} {f.kind}", file=sys.stderr)
+
+
+def _events(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
+    """Refresh kickoff times from the free events endpoint."""
+    errors = 0
+    for sport in settings.sports:
+        try:
+            result = client.get_events(sport)
+        except ProviderError as exc:
+            print(f"{sport}: ERROR {exc}", file=sys.stderr)
+            errors += 1
+            continue
+        n = ingest_events(conn, result, normalize_events(result.payload), fetched_at=utc_now())
+        print(f"{sport}: events={n}")
+    return 1 if errors == len(settings.sports) else 0
+
+
+def _due(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
+    """Run planned fetches that are due now (call from cron every ~5 minutes)."""
+    now = utc_now()
+    due = due_fetches(conn, _plan(conn, settings), now=now, tolerance=timedelta(minutes=10))
+    for fetch in due:
+        report = odds_sweep(
+            client, conn, settings.model_copy(update={"sports": (fetch.sport_key,)})
+        )
+        _print_report(report)
+        mark_ran(conn, fetch, now=now)
+        if report.stopped_on_reserve:
+            return 1
+    print(f"due={len(due)}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge-fetch", description=__doc__)
-    parser.add_argument("command", choices=["cost", "odds", "scores"])
+    parser.add_argument("command", choices=["cost", "odds", "scores", "events", "plan", "due"])
     args = parser.parse_args(argv)
     settings: ArbForgeSettings = load_settings().arbforge
+
+    if args.command == "plan":
+        conn = connect(settings.db_path)
+        try:
+            plan = _plan(conn, settings)
+        finally:
+            conn.close()
+        _print_plan(plan)
+        return 0
 
     if args.command == "cost":
         print(
@@ -59,6 +134,10 @@ def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -
     )
     conn = connect(settings.db_path)
     try:
+        if args.command == "events":
+            return _events(client, conn, settings)
+        if args.command == "due":
+            return _due(client, conn, settings)
         sweep = odds_sweep if args.command == "odds" else scores_sweep
         report = sweep(client, conn, settings)
     finally:

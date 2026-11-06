@@ -113,6 +113,15 @@ CREATE TABLE IF NOT EXISTS bet_settlements (
     settled_at TEXT NOT NULL
 );
 
+-- Planned fetches already executed (so a cron-driven `due` runs each once).
+CREATE TABLE IF NOT EXISTS planned_runs (
+    sport_key  TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    planned_at TEXT NOT NULL,
+    ran_at     TEXT NOT NULL,
+    PRIMARY KEY (sport_key, kind, planned_at)
+);
+
 CREATE TABLE IF NOT EXISTS model_gate_results (
     gate_id      INTEGER PRIMARY KEY AUTOINCREMENT,
     evaluated_at TEXT NOT NULL,

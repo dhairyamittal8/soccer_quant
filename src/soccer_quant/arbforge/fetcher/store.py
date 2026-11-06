@@ -118,3 +118,14 @@ def ingest_scores(
             )
             new += cur.rowcount
     return new
+
+
+def ingest_events(
+    conn: sqlite3.Connection, result: ApiResult, events: list[EventRow], *, fetched_at: datetime
+) -> int:
+    """Upsert event metadata (kickoff times) from the free events endpoint."""
+    with conn:
+        record_fetch(conn, result, fetched_at=fetched_at, event_count=len(events))
+        for event in events:
+            upsert_event(conn, event)
+    return len(events)

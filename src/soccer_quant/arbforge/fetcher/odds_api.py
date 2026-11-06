@@ -194,3 +194,8 @@ class OddsApiClient:
             f"/sports/{sport_key}/scores",
             {"daysFrom": str(days_from), "dateFormat": "iso"},
         )
+
+    def get_events(self, sport_key: str) -> ApiResult:
+        """Upcoming events (ids, teams, kickoff). Free on The Odds API (no
+        quota cost), so it is *not* blocked by the credit reserve."""
+        return self._get("events", sport_key, f"/sports/{sport_key}/events", {"dateFormat": "iso"})

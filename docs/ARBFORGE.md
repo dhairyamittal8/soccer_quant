@@ -33,6 +33,9 @@ results can never be recorded or trusted.
 | Step | Command | Credits |
 |---|---|---|
 | Estimate cost | `uv run python -m soccer_quant.arbforge.fetcher cost` | 0 |
+| Refresh kickoff times | `... arbforge.fetcher events` | 0 (free endpoint) |
+| See the budgeted schedule | `... arbforge.fetcher plan` | 0 |
+| Automate fetching (cron every 5 min) | `... arbforge.fetcher due` | only planned sweeps |
 | Pull odds (a few times a day, plus once ~5 min before kickoffs) | `... arbforge.fetcher odds` | ~12 per sweep |
 | Scan and log flags | `uv run python -m soccer_quant.arbforge scan` | 0 |
 | Record closing lines (after kickoff) | `... arbforge close` | 0 |

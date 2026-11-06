@@ -147,3 +147,14 @@ def normalize_scores(payload: Iterable[dict[str, Any]]) -> list[ScoreRow]:
         except (KeyError, ValueError, TypeError):
             continue
     return rows
+
+
+def normalize_events(payload: Iterable[dict[str, Any]]) -> list[EventRow]:
+    """Event rows from the `/events` endpoint. Malformed entries are skipped."""
+    out: list[EventRow] = []
+    for raw in payload:
+        try:
+            out.append(_event(raw))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return out
