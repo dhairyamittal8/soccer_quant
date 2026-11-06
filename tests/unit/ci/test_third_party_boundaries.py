@@ -139,3 +139,53 @@ class TestBanned:
         original = checker.violations
         monkeypatch.setattr(checker, "violations", lambda *_a, **_k: original(src))
         assert checker.main() == 1
+
+
+class TestReviewRound2Evasions:
+    """Forms that slipped past the checker before review round 2."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from nautilus_trader import live\n",
+            "from nautilus_trader import adapters\n",
+            "from sportsbet import execution\n",
+        ],
+    )
+    def test_from_import_of_banned_submodule_in_tests(self, src: Path, source: str) -> None:
+        tests = src.parent.parent / "tests"
+        plant(tests, "test_x.py", source)
+        found = checker.violations(src, (tests,))
+        assert any("banned everywhere" in v.reason for v in found)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "x = __import__('nautilus_trader', fromlist=['live'])\n",
+            "import importlib\nm = importlib.import_module('.live', package='nautilus_trader')\n",
+            "from importlib import import_module as im\nim('nautilus_trader.live')\n",
+            "import pkgutil\nm = pkgutil.resolve_name('nautilus_trader.live.node:TradingNode')\n",
+            "import runpy\nrunpy.run_module('nautilus_trader.live')\n",
+            "import nautilus_trader\nx = getattr(nautilus_trader, 'live')\n",
+            "import nautilus_trader as nt\nx = nt.adapters.betfair\n",
+        ],
+    )
+    def test_dynamic_and_attribute_forms(self, src: Path, source: str) -> None:
+        plant(src, "integrations/nautilus/x.py", source)
+        assert any("banned everywhere" in r for r in reasons(src))
+
+    def test_non_literal_dynamic_import_rejected(self, src: Path) -> None:
+        plant(
+            src,
+            "integrations/nautilus/x.py",
+            "import importlib\nimportlib.import_module('a' + 'b')\n",
+        )
+        assert any("non-literal" in r for r in reasons(src))
+
+    def test_allowed_attribute_access_still_clean(self, src: Path) -> None:
+        plant(
+            src,
+            "integrations/nautilus/x.py",
+            "import nautilus_trader.model as m\nv = m.identifiers.Venue\n",
+        )
+        assert reasons(src) == []
