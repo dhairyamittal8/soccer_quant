@@ -220,3 +220,108 @@ class TestCli:
         http = FakeHttp([(200, [], 1)])
         assert main(["scores"], http=http) == 1
         assert "credit reserve" in capsys.readouterr().err
+
+
+class TestQuoteObservations:
+    """Review bug 1: an unchanged price seen by a later fetch must count as fresh."""
+
+    def test_resighted_unchanged_price_is_fresh_and_closes(
+        self, conn: sqlite3.Connection, odds_payload: list[dict[str, Any]]
+    ) -> None:
+        from datetime import timedelta
+
+        from soccer_quant.arbforge.paper import capture_closing_lines, log_scan
+        from soccer_quant.arbforge.scanner import load_books, scan
+
+        early = datetime(2026, 11, 7, 7, 0, tzinfo=UTC)  # kickoff 15:00, posted at 06:00
+        late = datetime(2026, 11, 7, 14, 55, tzinfo=UTC)
+        settings = _settings()
+        odds_sweep(
+            client(FakeHttp([(200, odds_payload, 400), (200, [], 399)])),
+            conn,
+            settings,
+            clock=lambda: early,
+        )
+        first = scan(conn, settings, now=early)
+        log_scan(conn, first, ev_trusted=False)
+        report = odds_sweep(
+            client(FakeHttp([(200, odds_payload, 398), (200, [], 397)])),
+            conn,
+            settings,
+            clock=lambda: late,
+        )
+        assert report.summaries["soccer_epl"].quotes_inserted == 0  # unchanged prices
+        fresh = load_books(
+            conn, now=late + timedelta(minutes=1), max_quote_age=timedelta(minutes=30)
+        )
+        assert fresh, "books confirmed one minute ago must be fresh"
+        closing = capture_closing_lines(
+            conn, settings, now=datetime(2026, 11, 7, 15, 1, tzinfo=UTC)
+        )
+        assert closing.missing == 0
+        assert (
+            closing.captured
+            == conn.execute(
+                "SELECT COUNT(*) FROM paper_bets b JOIN events e USING (event_id) "
+                "WHERE e.commence_time <= '2026-11-07T15:01:00+00:00'"
+            ).fetchone()[0]
+        )
+
+    def test_pulled_market_is_dropped(self, conn: sqlite3.Connection) -> None:
+        from datetime import timedelta
+
+        from soccer_quant.arbforge.scanner import load_books
+
+        from .helpers import NOW, add_book, add_event, h2h
+
+        add_event(conn)
+        add_book(conn, "draftkings", h2h("2.1", "3.4", "3.6"), at=NOW - timedelta(minutes=10))
+        # Later fetch: draftkings still quotes the event (totals) but h2h is gone.
+        add_book(
+            conn,
+            "draftkings",
+            {"Over": "1.9", "Under": "1.9"},
+            market="totals",
+            point="2.5",
+            at=NOW - timedelta(minutes=2),
+        )
+        books = load_books(conn, now=NOW, max_quote_age=timedelta(minutes=30))
+        assert [(b.market) for b in books] == ["totals"]
+
+    def test_v1_database_is_migrated(self, tmp_path: Any) -> None:
+        path = tmp_path / "v1.sqlite3"
+        conn = db.connect(path)
+        conn.execute(
+            "INSERT INTO events VALUES ('e','soccer_epl','2026-11-08T15:00:00+00:00','A','B')"
+        )
+        fid = conn.execute(
+            "INSERT INTO api_fetches (fetched_at, endpoint, sport_key, status_code) "
+            "VALUES (?,?,?,?)",
+            ("2026-11-07T10:00:00+00:00", "odds", "soccer_epl", 200),
+        ).lastrowid
+        conn.execute(
+            """INSERT INTO quotes (fetch_id, event_id, bookmaker, market, outcome, point, price,
+               book_last_update, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (
+                fid,
+                "e",
+                "fd",
+                "h2h",
+                "A",
+                "",
+                "2.0",
+                "2026-11-07T10:00:00+00:00",
+                "2026-11-07T10:00:00+00:00",
+            ),
+        )
+        # Simulate a v1 file: no observations recorded, version 1.
+        conn.execute("DELETE FROM quote_observations")
+        conn.execute("UPDATE schema_version SET version = 1")
+        conn.commit()
+        conn.close()
+        migrated = db.connect(path)
+        assert (
+            migrated.execute("SELECT version FROM schema_version").fetchone()[0]
+            == db.SCHEMA_VERSION
+        )
+        assert migrated.execute("SELECT COUNT(*) FROM quote_observations").fetchone()[0] == 1

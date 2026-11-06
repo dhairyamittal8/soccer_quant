@@ -73,22 +73,29 @@ def ingest_odds(
             upsert_event(conn, event)
         inserted = 0
         for q in normalized.quotes:
+            key = (
+                q.event_id,
+                q.bookmaker,
+                q.market,
+                q.outcome,
+                q.point,
+                to_iso(q.book_last_update),
+            )
             cur = conn.execute(
                 """INSERT OR IGNORE INTO quotes (fetch_id, event_id, bookmaker, market, outcome,
                    point, price, book_last_update, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (
-                    fetch_id,
-                    q.event_id,
-                    q.bookmaker,
-                    q.market,
-                    q.outcome,
-                    q.point,
-                    str(q.price),
-                    to_iso(q.book_last_update),
-                    to_iso(fetched_at),
-                ),
+                (fetch_id, *key[:5], str(q.price), key[5], to_iso(fetched_at)),
             )
             inserted += cur.rowcount
+            if cur.rowcount == 0:
+                # Unchanged price seen again: record that this fetch observed it.
+                conn.execute(
+                    """INSERT OR IGNORE INTO quote_observations (quote_id, fetch_id, fetched_at)
+                       SELECT quote_id, ?, ? FROM quotes
+                       WHERE event_id=? AND bookmaker=? AND market=? AND outcome=? AND point=?
+                         AND book_last_update=?""",
+                    (fetch_id, to_iso(fetched_at), *key),
+                )
     return IngestSummary(
         fetch_id=fetch_id,
         events=len(normalized.events),

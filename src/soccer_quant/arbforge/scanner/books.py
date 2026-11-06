@@ -86,7 +86,12 @@ def load_books(
 ) -> list[MarketBook]:
     """Latest complete, fresh book per (event, market, point, bookmaker).
 
-    `as_of` (defaults to `now`) limits quotes to those fetched at or before it.
+    Freshness uses each quote's latest *observation* (`quote_observations`),
+    so an unchanged price confirmed by a recent fetch counts as fresh. A
+    selection is treated as **pulled**, and dropped, when the same book
+    appears for the same event in a later fetch without it.
+
+    `as_of` (defaults to `now`) limits observations to those at or before it.
     The paper ledger uses this to reconstruct the closing line at kickoff.
 
     `commissions` converts exchange prices to effective (net-of-commission)
@@ -95,21 +100,25 @@ def load_books(
     cutoff_time = as_of or now
     rows = conn.execute(
         """
-        SELECT q.event_id, q.bookmaker, q.market, q.outcome, q.point, q.price,
-               q.book_last_update, q.fetched_at,
-               e.sport_key, e.commence_time, e.home_team, e.away_team
-        FROM quotes q
-        JOIN events e ON e.event_id = q.event_id
-        WHERE q.fetched_at <= :cutoff
-          AND q.fetched_at >= :oldest
-          AND e.commence_time > :now
-          AND q.quote_id = (
-              SELECT q2.quote_id FROM quotes q2
-              WHERE q2.event_id = q.event_id AND q2.bookmaker = q.bookmaker
-                AND q2.market = q.market AND q2.outcome = q.outcome AND q2.point = q.point
-                AND q2.fetched_at <= :cutoff
-              ORDER BY q2.fetched_at DESC, q2.book_last_update DESC, q2.quote_id DESC
-              LIMIT 1)
+        WITH seen AS (
+            SELECT q.event_id, q.bookmaker, q.market, q.outcome, q.point, q.price,
+                   q.book_last_update, o.fetched_at AS seen_at,
+                   e.sport_key, e.commence_time, e.home_team, e.away_team,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY q.event_id, q.bookmaker, q.market, q.outcome, q.point
+                       ORDER BY o.fetched_at DESC, q.book_last_update DESC, q.quote_id DESC
+                   ) AS rn,
+                   MAX(o.fetched_at) OVER (PARTITION BY q.event_id, q.bookmaker)
+                       AS book_event_last
+            FROM quotes q
+            JOIN quote_observations o ON o.quote_id = q.quote_id
+            JOIN events e ON e.event_id = q.event_id
+            WHERE o.fetched_at <= :cutoff AND e.commence_time > :now
+        )
+        SELECT event_id, bookmaker, market, outcome, point, price, book_last_update,
+               seen_at AS fetched_at, sport_key, commence_time, home_team, away_team
+        FROM seen
+        WHERE rn = 1 AND seen_at >= :oldest AND seen_at >= book_event_last
         """,
         {
             "cutoff": to_iso(cutoff_time),

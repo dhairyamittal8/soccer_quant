@@ -202,10 +202,11 @@ def capture_closing_lines(
         for b in pending:
             kickoff = from_iso(b["commence_time"])
             row = conn.execute(
-                """SELECT price FROM quotes
-                   WHERE event_id=? AND bookmaker=? AND market=? AND outcome=? AND point=?
-                     AND fetched_at < ? AND fetched_at >= ?
-                   ORDER BY fetched_at DESC, book_last_update DESC LIMIT 1""",
+                """SELECT q.price FROM quotes q
+                   JOIN quote_observations o ON o.quote_id = q.quote_id
+                   WHERE q.event_id=? AND q.bookmaker=? AND q.market=? AND q.outcome=?
+                     AND q.point=? AND o.fetched_at < ? AND o.fetched_at >= ?
+                   ORDER BY o.fetched_at DESC, q.book_last_update DESC LIMIT 1""",
                 (
                     b["event_id"],
                     b["bookmaker"],

@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _APPEND_ONLY_TABLES = ("paper_bets", "bet_closing_lines", "bet_settlements", "model_gate_results")
 
@@ -70,6 +70,23 @@ CREATE TABLE IF NOT EXISTS quotes (
 );
 CREATE INDEX IF NOT EXISTS ix_quotes_event_market
     ON quotes (event_id, market, point, fetched_at);
+
+-- Every time a fetch sees a quote, including an unchanged price that the
+-- quotes table de-duplicates. Freshness, as-of and closing-line queries use
+-- the *latest observation*, not the first sighting (schema v2).
+CREATE TABLE IF NOT EXISTS quote_observations (
+    quote_id   INTEGER NOT NULL REFERENCES quotes(quote_id),
+    fetch_id   INTEGER NOT NULL REFERENCES api_fetches(fetch_id),
+    fetched_at TEXT    NOT NULL,
+    PRIMARY KEY (quote_id, fetch_id)
+);
+CREATE INDEX IF NOT EXISTS ix_quote_observations_time
+    ON quote_observations (fetched_at);
+CREATE TRIGGER IF NOT EXISTS trg_quotes_first_observation
+    AFTER INSERT ON quotes BEGIN
+    INSERT OR IGNORE INTO quote_observations (quote_id, fetch_id, fetched_at)
+    VALUES (NEW.quote_id, NEW.fetch_id, NEW.fetched_at);
+END;
 
 CREATE TABLE IF NOT EXISTS results (
     event_id   TEXT PRIMARY KEY REFERENCES events(event_id),
@@ -183,6 +200,14 @@ def migrate(conn: sqlite3.Connection) -> None:
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         if row is None:
             conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+            return
+        if row["version"] == 1:
+            # v1 -> v2: backfill one observation per existing quote (its first sighting).
+            conn.execute(
+                """INSERT OR IGNORE INTO quote_observations (quote_id, fetch_id, fetched_at)
+                   SELECT quote_id, fetch_id, fetched_at FROM quotes"""
+            )
+            conn.execute("UPDATE schema_version SET version = 2")
         elif row["version"] != SCHEMA_VERSION:
             raise RuntimeError(
                 f"database schema version {row['version']} != expected {SCHEMA_VERSION}"
