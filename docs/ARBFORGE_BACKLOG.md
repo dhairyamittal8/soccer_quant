@@ -1,0 +1,21 @@
+# ArbForge overnight backlog
+
+Autonomous build window: 2026-11-06 16:08 UTC to about 03:30 UTC (09:00 IST).
+The rules in `CLAUDE.md` always apply: paper only, no sportsbook automation,
+and the backtest gate decides what is trusted. Network access is unchanged
+(the Odds API and football-data.co.uk are still blocked in this sandbox).
+
+| # | Item | Status |
+|---|---|---|
+| 1 | End-to-end integration test: fake fetch → scan → log → close → scores → settle → verify | done |
+| 2 | Market-anchored blend model (logit pooling of model + Pinnacle, weight fit on training folds only) | todo |
+| 3 | Calibration layer (Platt, fit on an inner training slice only) for any model | todo |
+| 4 | Over/Under 2.5 in walk-forward + replay (scoreline models give P(over)) | todo |
+| 5 | Gate: multiple-testing awareness (trial count, Bonferroni-style CLV t-test) | todo |
+| 6 | Stale-line / steam detection from stored snapshots (soft book lagging a Pinnacle move) | todo |
+| 7 | Fixture exposure cap across simultaneous flags (risk.gate FixtureCorrelationLimit) | todo |
+| 8 | Credit-aware fetch planner (sweeps + closing-line captures before kickoffs) | todo |
+| 9 | Dashboard: reliability chart and CLV distribution | todo |
+
+## Log
+- 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
