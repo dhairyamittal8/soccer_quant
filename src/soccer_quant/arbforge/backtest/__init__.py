@@ -25,6 +25,7 @@ from soccer_quant.arbforge.backtest.replay import (
     StrategyResult,
     book_softness,
     historical_arbs,
+    line_shopping_value,
     replay_favourite_flat,
     replay_strategy,
 )
@@ -58,6 +59,8 @@ class BacktestReport:
     totals_strategies: dict[str, StrategyResult] = field(default_factory=dict)
     totals_baseline: StrategyResult | None = None
     softness: list[BookSoftness] = field(default_factory=list)
+    line_shopping: dict[str, float | None] = field(default_factory=dict)
+    """Per 1X2 strategy: mean price gain over the median soft book."""
 
 
 def run_backtest(
@@ -135,6 +138,10 @@ def run_backtest(
         totals_strategies=totals_strategies,
         totals_baseline=totals_baseline,
         softness=book_softness(test_matches),
+        line_shopping={
+            n: line_shopping_value(s.bets, test_matches)
+            for n, s in [*strategies.items(), (baseline.name, baseline)]
+        },
         walk_forward=wf,
         model_reports=reports,
         strategies=strategies,

@@ -34,6 +34,10 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 25 | Quote index + scan performance benchmark on a large DB | done (no change needed) |
 | 26 | CLI-level integration test: events -> plan -> due -> scan -> close -> scores -> settle -> report | done |
 | 27 | Dashboard: credits/plan panel + CLV significance per gate | done |
+| 28 | Per-league ROI/CLV breakdown in the backtest report (small segments flagged) | done |
+| 29 | Line-shopping value: mean best price vs median soft book per strategy | done |
+| 30 | Final holdout season (`--holdout-season`): excluded from development runs | done |
+| 31 | Second independent review round (fetcher, db, models, dashboard, integrations) | in progress |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -61,3 +65,5 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 17:13 UTC: #25 benchmark 140k quotes: scan 0.44s, dashboard state 0.49s; no index needed. #26 CLI cron-chain test FOUND A REAL BUG: late prematch sweeps were planned at 'now', so `due` would re-run them every cron tick (burning credits). Fixed with deterministic planned times + deadlines; regression test added.
 - 17:14 UTC: #27 dashboard fetch-plan panel (next sweeps, credits, budget, drops) + CLV p/alpha per gate.
 - 17:46 UTC: independent review found 8 confirmed bugs, all fixed with regression tests: (1) unchanged prices treated as stale -> quote_observations / schema v2 + pulled-market detection; (2) fixture cap netting; (3) suspect bets ate room; (4) prematch re-runs after kickoffs + budget double count; (5) backtest sized on in-play results -> concurrency windows + 50% open cap; (6) steam move time; (7) static bankroll -> live bankroll; (8) quarter lines. Plus: cache key covers de-vig code, failed sweeps retried, one open position per selection.
+- 18:05 UTC: #28 per-league breakdown + #29 line-shopping value. Synthetic: elo loses in both leagues; consensus_ev +6.6% ROI in E0 but -14% in SP1 with similar CLV (variance, n~35 each); line shopping supplies +4-7% of price, which a single US book won't give live.
+- 18:12 UTC: #30 `--holdout-season Y` withholds seasons >= Y (and refuses --record), so the final season is evaluated once.

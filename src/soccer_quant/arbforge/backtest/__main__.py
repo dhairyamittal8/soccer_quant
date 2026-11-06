@@ -25,6 +25,7 @@ from soccer_quant.arbforge.backtest import (
     record_gate,
     run_backtest,
 )
+from soccer_quant.arbforge.backtest.replay import SMALL_SEGMENT, StrategyResult
 from soccer_quant.arbforge.backtest.ruin import ruin_analysis
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import connect, utc_now
@@ -47,6 +48,25 @@ def _f(value: object, pct: bool = False) -> str:
     if isinstance(value, float):
         return f"{value:.2%}" if pct else f"{value:.4f}"
     return str(value)
+
+
+def _league_lines(strategies: Sequence[StrategyResult]) -> list[str]:
+    """Per-league ROI/CLV for each strategy, only when bets span >1 league.
+    A strategy that wins in one league and loses in the rest shows it here."""
+    rows = [(s, s.segments()) for s in strategies if s.bets]
+    if not any(len(segs) > 1 for _, segs in rows):
+        return []
+    lines = ["", f"Per-league (* = fewer than {SMALL_SEGMENT} bets: too small to read)"]
+    for s, segs in rows:
+        cells = []
+        for seg in segs:
+            mark = "*" if seg.small_sample else ""
+            cells.append(
+                f"{seg.key}{mark} n={seg.n_bets} roi={_f(seg.roi, True)} "
+                f"clv={_f(seg.avg_clv, True)}"
+            )
+        lines.append(f"  {s.name:<24} " + " | ".join(cells))
+    return lines
 
 
 def render(
@@ -80,6 +100,16 @@ def render(
             f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
             + ("  RUINED" if s.ruined else "")
         )
+    shop = {k: v for k, v in report.line_shopping.items() if v is not None}
+    if shop:
+        lines.append("")
+        lines.append(
+            "Line shopping: mean price gain over the median soft book "
+            "(edge that needs several books; US live may have fewer)"
+        )
+        for k, v in shop.items():
+            lines.append(f"  {k:<24} {v:+.2%}")
+    lines.extend(_league_lines([*report.strategies.values(), report.baseline]))
     if report.totals_reports:
         lines.append("")
         lines.append("Over/Under 2.5")
@@ -162,11 +192,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--ruin-sims", type=int, default=500, help="Monte Carlo paths per strategy (0 to skip)"
     )
+    parser.add_argument(
+        "--holdout-season",
+        type=int,
+        help=(
+            "development mode: withhold this season (start year) and later, so the "
+            "final season is looked at once; can't be combined with --record"
+        ),
+    )
     parser.add_argument("--record", action="store_true", help="append gate results to the DB")
     parser.add_argument("--json", type=Path, help="also write the full report as JSON")
     args = parser.parse_args(argv)
     if args.synthetic and args.record:
         parser.error("--record is not allowed with --synthetic")
+    if args.holdout_season is not None and args.record:
+        parser.error("--record is not allowed with --holdout-season (gate on all seasons)")
     settings = load_settings().arbforge
 
     if args.synthetic:
@@ -183,8 +223,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"(skipped rows: {loaded.skipped_rows})",
         file=sys.stderr,
     )
+    matches = loaded.matches
+    if args.holdout_season is not None:
+        matches = [m for m in matches if m.season < args.holdout_season]
+        print(
+            f"HOLDOUT: withheld {len(loaded.matches) - len(matches)} matches from seasons "
+            f">= {args.holdout_season}; run once without it for the final verdict",
+            file=sys.stderr,
+        )
     report = run_backtest(
-        loaded.matches,
+        matches,
         settings,
         models=[m.strip() for m in args.models.split(",") if m.strip()],
         min_train_seasons=args.min_train_seasons,

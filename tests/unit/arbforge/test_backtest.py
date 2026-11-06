@@ -300,6 +300,30 @@ class TestCli:
         assert names == {"elo", CONSENSUS_EV}
         assert set(json.loads(out_json.read_text())) == {"elo", CONSENSUS_EV}
 
+    def test_holdout_season_withheld_and_not_recordable(
+        self,
+        csv_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(tmp_path / "af.sqlite3"))
+        seasons = sorted({m.season for m in load_csvs(sorted(csv_dir.glob("*.csv"))).matches})
+        last = seasons[-1]
+        with pytest.raises(SystemExit):
+            main(["--csv", str(csv_dir), "--holdout-season", str(last), "--record"])
+        capsys.readouterr()
+        base = ["--csv", str(csv_dir), "--models", "elo", "--totals-models", ""]
+        args = [*base, "--no-cache", "--ruin-sims", "0"]
+        assert main([*args, "--holdout-season", str(last)]) == 0
+        captured = capsys.readouterr()
+        assert "HOLDOUT: withheld" in captured.err
+        held = captured.out.split("test folds=")[1].split(" rows=")[0]
+        assert main(args) == 0
+        full = capsys.readouterr().out.split("test folds=")[1].split(" rows=")[0]
+        assert str(last) in full
+        assert str(last) not in held
+
     def test_synthetic_run_prints_warning(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["--synthetic", "--models", "elo"]) == 0
         out = capsys.readouterr().out
@@ -441,3 +465,56 @@ def test_concurrency_windows() -> None:
     groups = concurrency_windows(times, lambda t: t)
     assert [len(g) for g in groups] == [2, 2]
     assert concurrency_windows([], lambda t: t) == []
+
+
+class TestSegments:
+    def test_per_league_breakdown_shows_losers_and_small_samples(self) -> None:
+        from soccer_quant.arbforge.backtest.__main__ import _league_lines
+
+        win = hm(0, 2, 0)
+        lose = dataclasses.replace(hm(1, 0, 2), league="SP1")
+        r = replay_strategy("x", [win, lose], lambda _: (0.50, 0.25, 0.25), S)
+        segs = {s.key: s for s in r.segments()}
+        assert set(segs) == {"E0", "SP1"}
+        e0_roi = segs["E0"].roi
+        assert e0_roi is not None
+        assert e0_roi > 0
+        assert segs["SP1"].roi == pytest.approx(-1.0)
+        assert segs["SP1"].small_sample
+        assert sum(s.n_bets for s in segs.values()) == r.n_bets
+        assert sum((s.pnl for s in segs.values()), D(0)) == r.pnl
+        out = "\n".join(_league_lines([r]))
+        assert "SP1* n=1 roi=-100.00%" in out
+
+    def test_single_league_renders_nothing(self) -> None:
+        from soccer_quant.arbforge.backtest.__main__ import _league_lines
+
+        r = replay_strategy("x", [hm(0, 2, 0)], lambda _: (0.50, 0.25, 0.25), S)
+        assert _league_lines([r]) == []
+
+
+class TestLineShopping:
+    def test_gain_over_median_soft_book(self) -> None:
+        from soccer_quant.arbforge.backtest.replay import line_shopping_value
+
+        m = dataclasses.replace(
+            hm(0, 2, 0),
+            pre_1x2={
+                "b365": (D("2.50"), D("3.40"), D("3.00")),
+                "bw": (D("2.30"), D("3.40"), D("3.00")),
+                "wh": (D("2.00"), D("3.40"), D("3.00")),
+                "ps": (D("2.30"), D("3.40"), D("3.30")),
+            },
+        )
+        r = replay_strategy("x", [m], lambda _: (0.50, 0.25, 0.25), S)
+        (bet,) = r.bets
+        assert bet.price == D("2.50")
+        # Median soft home price is 2.30 (Pinnacle excluded).
+        assert line_shopping_value(r.bets, [m]) == pytest.approx(2.50 / 2.30 - 1)
+
+    def test_single_soft_book_has_no_shopping_value(self) -> None:
+        from soccer_quant.arbforge.backtest.replay import line_shopping_value
+
+        m = hm(0, 2, 0)
+        r = replay_strategy("x", [m], lambda _: (0.50, 0.25, 0.25), S)
+        assert line_shopping_value(r.bets, [m]) is None

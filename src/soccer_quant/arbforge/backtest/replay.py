@@ -57,6 +57,34 @@ class BetRecord:
     """Bankroll the stake was sized against (the window's starting bankroll)."""
 
 
+@dataclass(frozen=True, slots=True)
+class Segment:
+    """A strategy's bets restricted to one league (or other key)."""
+
+    key: str
+    n_bets: int
+    staked: Decimal
+    pnl: Decimal
+    avg_clv: float | None
+
+    @property
+    def roi(self) -> float | None:
+        return float(self.pnl / self.staked) if self.staked > 0 else None
+
+    @property
+    def small_sample(self) -> bool:
+        return self.n_bets < SMALL_SEGMENT
+
+
+SMALL_SEGMENT = 30
+"""Segments with fewer bets are flagged as too small to read (CLAUDE.md rule 8)."""
+
+
+def league_of(bet: BetRecord) -> str:
+    """League code from `HistoricalMatch.match_id` (`league:date:home:away`)."""
+    return bet.match_id.split(":", 1)[0]
+
+
 @dataclass(slots=True)
 class StrategyResult:
     name: str
@@ -104,6 +132,27 @@ class StrategyResult:
     def clv_beat_rate(self) -> float | None:
         values = [b.clv for b in self.bets if b.clv is not None]
         return sum(v > 0 for v in values) / len(values) if values else None
+
+    def segments(self, key: Callable[[BetRecord], str] = league_of) -> list[Segment]:
+        """Per-segment (default: per-league) bets, staked, P&L and mean CLV,
+        sorted by key. Losing segments are shown, not hidden."""
+        groups: dict[str, list[BetRecord]] = {}
+        for b in self.bets:
+            groups.setdefault(key(b), []).append(b)
+        out = []
+        for k in sorted(groups):
+            bets = groups[k]
+            clvs = [b.clv for b in bets if b.clv is not None]
+            out.append(
+                Segment(
+                    key=k,
+                    n_bets=len(bets),
+                    staked=sum((b.stake for b in bets), _ZERO),
+                    pnl=sum((b.pnl for b in bets), _ZERO),
+                    avg_clv=sum(clvs) / len(clvs) if clvs else None,
+                )
+            )
+        return out
 
     def roi_with_slippage(self, slippage: float) -> float | None:
         """ROI if every bet had been filled at `price * (1 - slippage)`
@@ -171,6 +220,27 @@ def best_soft_prices(match: HistoricalMatch) -> list[tuple[Decimal, str] | None]
         offers = [(t[i], book) for book, t in match.pre_1x2.items() if book in SOFT_BOOKS]
         out.append(max(offers) if offers else None)
     return out
+
+
+def line_shopping_value(
+    bets: Sequence[BetRecord], matches: Sequence[HistoricalMatch]
+) -> float | None:
+    """Mean `price / median soft-book price - 1` over 1X2 bets with at least
+    two soft quotes: how much of the replay's price comes from shopping across
+    books rather than the model. With one US book live, this part is gone."""
+    by_id = {m.match_id: m for m in matches}
+    gains = []
+    for b in bets:
+        m = by_id.get(b.match_id)
+        if m is None or not 0 <= b.outcome <= 2:
+            continue
+        quotes = sorted(t[b.outcome] for k, t in m.pre_1x2.items() if k in SOFT_BOOKS)
+        if len(quotes) < 2:
+            continue
+        mid = len(quotes) // 2
+        median = quotes[mid] if len(quotes) % 2 else (quotes[mid - 1] + quotes[mid]) / 2
+        gains.append(float(b.price / median) - 1.0)
+    return sum(gains) / len(gains) if gains else None
 
 
 def _settle(

@@ -57,7 +57,14 @@ cp .env.example .env          # set SOCCER_QUANT_ARBFORGE__ODDS_API_KEY
 uv run python -m soccer_quant.arbforge.backtest --csv data/football_data/ --record
 # options: --models elo,blend_dixon_coles,sportsbet_odds_comparison,...
 #          --totals-models poisson,dixon_coles   --ruin-sims 500   --no-cache
+#          --holdout-season 2025   (develop without the last season; no --record)
 ```
+
+While iterating on models, pass `--holdout-season` so the most recent season
+stays unseen, then run once without it (and with `--record`) for the verdict.
+The report also breaks ROI/CLV down per league (segments under 30 bets are
+starred) and shows how much of the price came from line shopping across
+several books, which a single US book won't give you live.
 
 The live scanner trusts +EV flags only after `consensus_ev` has a passing
 gate row. Run the backtest with `--synthetic` for an offline smoke test
