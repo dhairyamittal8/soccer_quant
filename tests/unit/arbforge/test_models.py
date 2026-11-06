@@ -292,3 +292,39 @@ class TestReport:
         report = evaluate(wf)["m"]
         assert set(report.by_fold) == {2023}
         assert report.pooled.n == 2
+
+
+class TestTunedElo:
+    def test_selection_uses_only_history_and_is_recorded(
+        self, synthetic_matches: list[HistoricalMatch]
+    ) -> None:
+        from soccer_quant.arbforge.models.tuned_elo import GRID, TunedEloModel
+
+        ordered = sorted(synthetic_matches, key=lambda m: (m.kickoff, m.match_id))
+        model = TunedEloModel(ordered)
+        res = run_walk_forward(ordered, [model])
+        assert res.rows
+        assert set(model.chosen) == {2021, 2022}
+        assert all(c in GRID for c in model.chosen.values())
+        # Not enough seasons for an inner fold: no prediction.
+        assert TunedEloModel(ordered).predict(
+            [m for m in ordered if m.season == 2019], [m for m in ordered if m.season == 2020][:2]
+        ) == [None, None]
+
+    def test_no_leakage(self, synthetic_matches: list[HistoricalMatch]) -> None:
+        cutoff = [m for m in synthetic_matches if m.season == 2022][60].kickoff
+        tampered = [
+            m if m.kickoff < cutoff else dataclasses.replace(m, home_goals=0, away_goals=5)
+            for m in synthetic_matches
+        ]
+
+        def run(ms: list[HistoricalMatch]) -> dict[str, tuple[float, float, float]]:
+            res = run_walk_forward(ms, default_predictors(ms, ["elo_tuned"]))
+            return {
+                r.match.match_id: r.probs["elo_tuned"] for r in res.rows if r.match.kickoff < cutoff
+            }
+
+        a, b = run(synthetic_matches), run(tampered)
+        assert a
+        for key, probs in a.items():
+            assert probs == pytest.approx(b[key])

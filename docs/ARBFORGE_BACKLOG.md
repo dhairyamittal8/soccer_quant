@@ -24,7 +24,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 15 | Backtest slippage stress (price worse by x% at placement) | done |
 | 16 | Monte Carlo risk-of-ruin of the current staking on bootstrapped paper/backtest bets | done |
 | 17 | Per-book softness ranking (where edges come from) in backtest + ledger | done |
-| 18 | Nested walk-forward tuning of Elo K / home advantage | todo |
+| 18 | Nested walk-forward tuning of Elo K / home advantage | done |
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
@@ -42,3 +42,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:50 UTC: #14 palpable guard: arb legs >30% below median implied prob and EV >25% are SUSPECT: logged untrusted with stake 0, tagged on dashboard.
 - 16:54 UTC: #15 roi@2%slip column; #16 Monte Carlo (risk.simulation) model-true vs market-true (Pinnacle close as truth): synthetic totals_poisson P(lose half) 0% if you believe the model, 65% if the market is right.
 - 16:55 UTC: #17 book softness ranking vs Pinnacle no-vig close in backtest report; book:<name> attribution segment in ledger.
+- 16:56 UTC: #18 elo_tuned: nested (inner fold = last training season) grid over K/HFA/carryover. Synthetic: ~equal to default Elo (defaults were already reasonable; no overfitting).

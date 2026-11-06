@@ -393,6 +393,12 @@ def market_probs(
     return (h, d, a)
 
 
+def _tuned_elo(ordered: Sequence[HistoricalMatch]) -> Predictor:
+    from soccer_quant.arbforge.models.tuned_elo import TunedEloModel
+
+    return TunedEloModel(ordered)
+
+
 def default_predictors(
     matches: Sequence[HistoricalMatch],
     names: Sequence[str],
@@ -408,6 +414,7 @@ def default_predictors(
         "poisson": PoissonModel,
         "dixon_coles": DixonColesModel,
         "lightgbm": lambda: LightGBMModel(ordered),
+        "elo_tuned": lambda: _tuned_elo(ordered),
         **(extra or {}),
     }
     from soccer_quant.arbforge.models.blend import BlendModel, CalibratedModel
