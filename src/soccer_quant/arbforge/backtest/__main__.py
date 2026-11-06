@@ -98,7 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--csv", nargs="+", help="football-data.co.uk CSV files or directories")
     src.add_argument("--synthetic", action="store_true", help="generate synthetic seasons")
-    parser.add_argument("--models", default="elo,poisson,dixon_coles,lightgbm")
+    parser.add_argument(
+        "--models", default="elo,poisson,dixon_coles,lightgbm,blend_elo,blend_dixon_coles"
+    )
     parser.add_argument("--min-train-seasons", type=int, default=2)
     parser.add_argument("--min-bets", type=int, default=100)
     parser.add_argument("--record", action="store_true", help="append gate results to the DB")

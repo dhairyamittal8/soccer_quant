@@ -8,7 +8,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | # | Item | Status |
 |---|---|---|
 | 1 | End-to-end integration test: fake fetch → scan → log → close → scores → settle → verify | done |
-| 2 | Market-anchored blend model (logit pooling of model + Pinnacle, weight fit on training folds only) | todo |
+| 2 | Market-anchored blend model (logit pooling of model + Pinnacle, weight fit on training folds only) | done |
 | 3 | Calibration layer (Platt, fit on an inner training slice only) for any model | todo |
 | 4 | Over/Under 2.5 in walk-forward + replay (scoreline models give P(over)) | todo |
 | 5 | Gate: multiple-testing awareness (trial count, Bonferroni-style CLV t-test) | todo |
@@ -19,3 +19,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
+- 16:11 UTC: #2 blend_<model> (log-linear pooling with Pinnacle, weights MLE on OOS preds only). Synthetic: blend_elo CLV -1.08% -> +1.32%, ROI -18% -> -1.4%; blend_dixon_coles CLV +2.10%. Still can't beat a near-truth synthetic market (expected).

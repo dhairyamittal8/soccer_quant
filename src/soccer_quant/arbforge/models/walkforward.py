@@ -392,6 +392,15 @@ def default_predictors(
         "lightgbm": lambda: LightGBMModel(ordered),
         **(extra or {}),
     }
+    for n in names:
+        base = n.removeprefix("blend_")
+        if n.startswith("blend_") and base in factories:
+            from soccer_quant.arbforge.models.blend import BlendModel
+
+            def make(base: str = base, n: str = n) -> Predictor:
+                return BlendModel(factories[base], n)
+
+            factories[n] = make
     unknown = set(names) - set(factories)
     if unknown:
         raise ValueError(f"unknown models: {sorted(unknown)}")
