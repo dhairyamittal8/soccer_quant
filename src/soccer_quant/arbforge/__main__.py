@@ -23,8 +23,10 @@ from __future__ import annotations
 import argparse
 import sqlite3
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
+from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import connect, utc_now
 from soccer_quant.arbforge.paper import (
     attribution,
@@ -55,6 +57,29 @@ def _fmt(value: float | None, pct: bool = True) -> str:
     if value is None:
         return "n/a"
     return f"{value:.2%}" if pct else f"{value:.4f}"
+
+
+def _doctor(settings: ArbForgeSettings, *, now: datetime, data_dir: Path, network: bool) -> int:
+    """Read-only: the DB is opened read-only and never created or migrated."""
+    from soccer_quant.arbforge.doctor import FAIL, diagnose, open_readonly, render
+
+    probe = None
+    if network:
+        from soccer_quant.data.providers.http import HttpxClient
+
+        http = HttpxClient("arbforge_doctor", timeout=10.0)
+
+        def probe(url: str) -> int:
+            return http.get(url).status_code
+
+    conn = open_readonly(settings.db_path)
+    try:
+        checks = diagnose(conn, settings, now=now, data_dir=data_dir, probe=probe)
+    finally:
+        if conn is not None:
+            conn.close()
+    print(render(checks))
+    return 1 if any(c.status == FAIL for c in checks) else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -91,21 +116,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "correct" and (args.bet_id is None or not args.result or not args.reason):
         parser.error("correct needs --bet-id, --result and --reason")
     settings = load_settings().arbforge
-    conn = connect(settings.db_path)
     now = utc_now()
+    if args.command == "doctor":
+        return _doctor(settings, now=now, data_dir=args.data_dir, network=args.network)
+    conn = connect(settings.db_path)
     try:
-        if args.command == "doctor":
-            from soccer_quant.arbforge.doctor import FAIL, diagnose, render
-
-            probe = None
-            if args.network:
-                from soccer_quant.data.providers.http import HttpxClient
-
-                http = HttpxClient("arbforge_doctor", timeout=10.0)
-                probe = lambda url: http.get(url).status_code  # noqa: E731
-            checks = diagnose(conn, settings, now=now, data_dir=args.data_dir, probe=probe)
-            print(render(checks))
-            return 1 if any(c.status == FAIL for c in checks) else 0
         if args.command == "correct":
             from soccer_quant.arbforge.paper import correct_settlement
 

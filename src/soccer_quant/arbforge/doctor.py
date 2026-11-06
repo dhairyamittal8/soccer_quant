@@ -47,10 +47,33 @@ def _key(settings: ArbForgeSettings) -> Check:
     )
 
 
-def _schema(conn: sqlite3.Connection) -> Check:
-    version = conn.execute("SELECT version FROM schema_version").fetchone()["version"]
-    status = OK if version == SCHEMA_VERSION else FAIL
-    return Check("db schema", status, f"version {version} (expected {SCHEMA_VERSION})")
+def open_readonly(path: Path) -> sqlite3.Connection | None:
+    """The DB opened read-only (never created or migrated), or None if absent."""
+    if str(path) != ":memory:" and not Path(path).exists():
+        return None
+    conn = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _schema(conn: sqlite3.Connection | None) -> Check:
+    if conn is None:
+        return Check(
+            "db schema", WARN, "no database yet", "any arbforge or fetcher command creates it"
+        )
+    try:
+        row = conn.execute("SELECT version FROM schema_version").fetchone()
+    except sqlite3.DatabaseError as exc:
+        return Check("db schema", FAIL, f"unreadable: {exc}", "is this an ArbForge database?")
+    version = None if row is None else row["version"]
+    if version == SCHEMA_VERSION:
+        return Check("db schema", OK, f"version {version}")
+    return Check(
+        "db schema",
+        WARN if version is not None and version < SCHEMA_VERSION else FAIL,
+        f"version {version} (expected {SCHEMA_VERSION})",
+        "older: any arbforge command migrates it; newer or missing: wrong code or file",
+    )
 
 
 def _history(data_dir: Path) -> Check:
@@ -113,7 +136,14 @@ def _fetches(conn: sqlite3.Connection, settings: ArbForgeSettings, now: datetime
                 WARN if low else OK,
                 f"{left} remaining (reserve {settings.min_credits_reserve}, "
                 f"~{settings.credits_per_sweep}/sweep)",
-                "fewer than 3 sweeps above the reserve" if low else "",
+                (
+                    (
+                        "fewer than 3 sweeps above the reserve; after the monthly reset, run "
+                        "`fetcher events` (free) to refresh the count, or paid calls stay refused"
+                    )
+                    if low
+                    else ""
+                ),
             )
         )
     return checks
@@ -192,16 +222,20 @@ def _network(probe: Callable[[str], int]) -> list[Check]:
 
 
 def diagnose(
-    conn: sqlite3.Connection,
+    conn: sqlite3.Connection | None,
     settings: ArbForgeSettings,
     *,
     now: datetime,
     data_dir: Path,
     probe: Callable[[str], int] | None = None,
 ) -> list[Check]:
-    checks = [_key(settings), _schema(conn), _history(data_dir)]
-    checks += _fetches(conn, settings, now)
-    checks += [_gate(conn), _ledger(conn, now)]
+    """`conn` should be read-only (`open_readonly`); None means no DB yet.
+    DB checks run only on a current-schema database."""
+    schema = _schema(conn)
+    checks = [_key(settings), schema, _history(data_dir)]
+    if conn is not None and schema.status == OK:
+        checks += _fetches(conn, settings, now)
+        checks += [_gate(conn), _ledger(conn, now)]
     if probe is not None:
         checks += _network(probe)
     return checks

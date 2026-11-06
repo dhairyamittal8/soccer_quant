@@ -153,12 +153,16 @@ CREATE TABLE IF NOT EXISTS bet_settlement_corrections (
 
 -- The settlement in force: the latest correction if any, else the original.
 -- `settled_at` stays the original time so the equity curve keeps its order.
-CREATE VIEW IF NOT EXISTS effective_settlements AS
+-- A view holds no data, so it is re-created on every connect (keeps it current).
+DROP VIEW IF EXISTS effective_settlements;
+CREATE VIEW effective_settlements AS
 SELECT s.bet_id,
        COALESCE(c.result, s.result) AS result,
        COALESCE(c.pnl, s.pnl)       AS pnl,
        s.settled_at                 AS settled_at,
-       c.corrected_at               AS corrected_at
+       c.corrected_at               AS corrected_at,
+       c.reason                     AS correction_reason,
+       s.result                     AS original_result
 FROM bet_settlements s
 LEFT JOIN bet_settlement_corrections c
   ON c.correction_id = (SELECT MAX(correction_id) FROM bet_settlement_corrections x

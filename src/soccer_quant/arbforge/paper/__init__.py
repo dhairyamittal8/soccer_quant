@@ -537,6 +537,9 @@ EXPORT_COLUMNS = (
     "result",
     "pnl",
     "settled_at",
+    "original_result",
+    "corrected_at",
+    "correction_reason",
 )
 
 
@@ -565,7 +568,8 @@ def export_csv(conn: sqlite3.Connection, path: Path) -> int:
                   e.home_team, e.away_team, b.bookmaker, b.market, b.point, b.outcome, b.price,
                   b.stake, b.fair_probability, b.expected_value, b.probability_source,
                   b.trusted, b.reason, c.closing_price, c.closing_fair_probability,
-                  s.result, s.pnl, s.settled_at
+                  s.result, s.pnl, s.settled_at, s.original_result, s.corrected_at,
+                  s.correction_reason
            FROM paper_bets b JOIN events e ON e.event_id = b.event_id
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
            LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id

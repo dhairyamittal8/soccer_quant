@@ -114,3 +114,5 @@ def test_markdown_cells_escape_api_text() -> None:
 
     assert _md("A|B <script>") == "A\\|B &lt;script&gt;"
     assert _md("Plain FC") == "Plain FC"
+    assert _md("[x](http://e.example)") == "\\[x\\](http://e.example)"
+    assert _md("`code`") == "\\`code\\`"

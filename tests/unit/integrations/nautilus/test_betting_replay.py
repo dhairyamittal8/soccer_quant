@@ -163,3 +163,13 @@ def test_hashed_id_collision_is_refused(
     bets = [b for b in load_ledger_bets(conn) if b.stake > 0]
     with pytest.raises(ValueError, match="id collision"):
         replay(bets, starting_balance=Decimal(100))
+
+
+def test_replay_matches_ledger_after_a_correction(conn: sqlite3.Connection) -> None:
+    from soccer_quant.arbforge.paper import correct_settlement
+
+    correct_settlement(conn, 1, "void", reason="match annulled", now=T0 + timedelta(days=6))
+    nt = replay(load_ledger_bets(conn), starting_balance=Decimal(100))
+    ledger = summarize(conn, starting_bankroll=Decimal(100))
+    assert nt.consistent
+    assert nt.pnl == ledger.pnl

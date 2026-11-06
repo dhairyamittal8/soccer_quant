@@ -64,6 +64,20 @@ def test_correction_supersedes_without_editing() -> None:
     assert settle_bets(conn, now=NOW) == 0  # never re-settled
 
 
+def test_export_shows_corrections(tmp_path: Path) -> None:
+    import csv
+
+    from soccer_quant.arbforge.paper import export_csv
+
+    conn = ledger_with_one_settled_bet()
+    correct_settlement(conn, 1, "loss", reason="90 min was 1-1", now=NOW)
+    export_csv(conn, tmp_path / "l.csv")
+    (row,) = csv.DictReader((tmp_path / "l.csv").open())
+    assert (row["result"], row["original_result"]) == ("loss", "win")
+    assert row["correction_reason"] == "90 min was 1-1"
+    assert row["corrected_at"]
+
+
 def test_corrections_are_append_only_and_validated() -> None:
     conn = ledger_with_one_settled_bet()
     with pytest.raises(ValueError, match="reason"):

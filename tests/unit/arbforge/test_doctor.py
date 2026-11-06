@@ -95,3 +95,26 @@ def test_cli_exit_code(
     monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", "")
     assert main(["doctor", "--data-dir", str(tmp_path)]) == 1
     assert "odds api key" in capsys.readouterr().out
+
+
+def test_doctor_is_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 3: doctor created and migrated the DB; it must do neither."""
+    path = tmp_path / "af.sqlite3"
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(path))
+    main(["doctor", "--data-dir", str(tmp_path)])
+    assert not path.exists()
+    assert "no database yet" in capsys.readouterr().out
+
+    conn = db.connect(path)
+    conn.execute("UPDATE schema_version SET version = 99")
+    conn.commit()
+    conn.close()
+    assert main(["doctor", "--data-dir", str(tmp_path)]) == 1  # no traceback
+    out = capsys.readouterr().out
+    assert "version 99 (expected" in out
+    import sqlite3
+
+    raw = sqlite3.connect(path)
+    assert raw.execute("SELECT version FROM schema_version").fetchone()[0] == 99
