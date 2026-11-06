@@ -1,0 +1,187 @@
+"""ArbForge's SQLite store: odds snapshots, results, and the paper ledger.
+
+The stdlib `sqlite3` driver is used, with no ORM. The schema is small, and
+SQLite is what the plan asked for: a single local file next to the
+DuckDB/Parquet zones, not a replacement for them.
+
+Conventions:
+
+- Timestamps are ISO-8601 UTC strings (`...+00:00`), so they sort lexically.
+- Prices and stakes are `Decimal`s stored as TEXT. They are never floats.
+- The paper ledger is **append-only** (CLAUDE.md hard rule 2). `paper_bets`,
+  `bet_closing_lines`, `bet_settlements` and `model_gate_results` have
+  triggers that abort any UPDATE or DELETE. A closing line or a result is a
+  new row in its own table, keyed by the bet id, rather than an edit to the
+  bet.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+_APPEND_ONLY_TABLES = ("paper_bets", "bet_closing_lines", "bet_settlements", "model_gate_results")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER NOT NULL
+);
+
+-- One row per Odds API call. The credit headers are stored for budgeting.
+CREATE TABLE IF NOT EXISTS api_fetches (
+    fetch_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    fetched_at        TEXT    NOT NULL,
+    endpoint          TEXT    NOT NULL,
+    sport_key         TEXT    NOT NULL,
+    status_code       INTEGER NOT NULL,
+    credits_used      INTEGER,
+    credits_remaining INTEGER,
+    credits_last      INTEGER,
+    event_count       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    event_id      TEXT PRIMARY KEY,
+    sport_key     TEXT NOT NULL,
+    commence_time TEXT NOT NULL,
+    home_team     TEXT NOT NULL,
+    away_team     TEXT NOT NULL
+);
+
+-- point is '' for markets without a line (h2h), so it can sit in the
+-- UNIQUE key (a NULL never compares equal in SQLite).
+CREATE TABLE IF NOT EXISTS quotes (
+    quote_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    fetch_id         INTEGER NOT NULL REFERENCES api_fetches(fetch_id),
+    event_id         TEXT    NOT NULL REFERENCES events(event_id),
+    bookmaker        TEXT    NOT NULL,
+    market           TEXT    NOT NULL,
+    outcome          TEXT    NOT NULL,
+    point            TEXT    NOT NULL DEFAULT '',
+    price            TEXT    NOT NULL,
+    book_last_update TEXT    NOT NULL,
+    fetched_at       TEXT    NOT NULL,
+    UNIQUE (event_id, bookmaker, market, outcome, point, book_last_update)
+);
+CREATE INDEX IF NOT EXISTS ix_quotes_event_market
+    ON quotes (event_id, market, point, fetched_at);
+
+CREATE TABLE IF NOT EXISTS results (
+    event_id   TEXT PRIMARY KEY REFERENCES events(event_id),
+    home_score INTEGER NOT NULL,
+    away_score INTEGER NOT NULL,
+    recorded_at TEXT   NOT NULL
+);
+
+-- Paper ledger. Append-only (see triggers below).
+CREATE TABLE IF NOT EXISTS paper_bets (
+    bet_id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    flagged_at       TEXT NOT NULL,
+    kind             TEXT NOT NULL CHECK (kind IN ('arb', 'ev')),
+    group_id         TEXT NOT NULL,
+    event_id         TEXT NOT NULL REFERENCES events(event_id),
+    bookmaker        TEXT NOT NULL,
+    market           TEXT NOT NULL,
+    outcome          TEXT NOT NULL,
+    point            TEXT NOT NULL DEFAULT '',
+    price            TEXT NOT NULL,
+    stake            TEXT NOT NULL,
+    fair_probability REAL NOT NULL,
+    expected_value   REAL NOT NULL,
+    probability_source TEXT NOT NULL,
+    trusted          INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+    reason           TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_paper_bets_event ON paper_bets (event_id);
+
+CREATE TABLE IF NOT EXISTS bet_closing_lines (
+    bet_id        INTEGER PRIMARY KEY REFERENCES paper_bets(bet_id),
+    closing_price TEXT NOT NULL,
+    closing_fair_probability REAL,
+    captured_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bet_settlements (
+    bet_id     INTEGER PRIMARY KEY REFERENCES paper_bets(bet_id),
+    result     TEXT NOT NULL CHECK (result IN ('win', 'loss', 'push', 'void')),
+    pnl        TEXT NOT NULL,
+    settled_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_gate_results (
+    gate_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    evaluated_at TEXT NOT NULL,
+    model_name   TEXT NOT NULL,
+    passed       INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    report_json  TEXT NOT NULL
+);
+"""
+
+
+def _append_only_triggers() -> str:
+    statements = []
+    for table in _APPEND_ONLY_TABLES:
+        for action in ("UPDATE", "DELETE"):
+            statements.append(
+                f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_{action.lower()} "
+                f"BEFORE {action} ON {table} BEGIN "
+                f"SELECT RAISE(ABORT, '{table} is append-only'); END;"
+            )
+    return "\n".join(statements)
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def to_iso(value: datetime) -> str:
+    """Render an aware datetime as an ISO-8601 UTC string."""
+    if value.tzinfo is None:
+        raise ValueError("timestamps must be timezone-aware")
+    return value.astimezone(UTC).isoformat()
+
+
+def from_iso(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp without timezone: {value!r}")
+    return parsed.astimezone(UTC)
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    """Open (creating if needed) and migrate an ArbForge database.
+
+    `":memory:"` works for tests.
+    """
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Create the schema if absent. Idempotent."""
+    with conn:
+        conn.executescript(_SCHEMA + _append_only_triggers())
+        row = conn.execute("SELECT version FROM schema_version").fetchone()
+        if row is None:
+            conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+        elif row["version"] != SCHEMA_VERSION:
+            raise RuntimeError(
+                f"database schema version {row['version']} != expected {SCHEMA_VERSION}"
+            )
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Commit on success and roll back on error."""
+    with conn:
+        yield conn

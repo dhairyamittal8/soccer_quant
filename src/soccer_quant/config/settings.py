@@ -32,6 +32,7 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
+from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.config.environment import Environment, resolve_environment
 from soccer_quant.logging.config import LogFormat, LogLevel
 
@@ -175,6 +176,7 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     staking: StakingSettings = Field(default_factory=StakingSettings)
     monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
+    arbforge: ArbForgeSettings = Field(default_factory=ArbForgeSettings)
 
     model_config = SettingsConfigDict(
         env_prefix="SOCCER_QUANT_",
