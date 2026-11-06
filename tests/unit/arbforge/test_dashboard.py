@@ -74,6 +74,9 @@ class TestState:
         assert gate["n_bets"] == 12
         assert len(state["recent_bets"]) == before
         assert state["reliability"] == []  # nothing settled in this seed
+        kinds = {f["kind"] for f in state["plan"]}
+        assert "closing" in kinds  # the seeded event kicks off tomorrow
+        assert state["plan_budget"] == 420 - settings.min_credits_reserve
         assert state["clv_hist"] == []
         json.dumps(state)  # serializable
 

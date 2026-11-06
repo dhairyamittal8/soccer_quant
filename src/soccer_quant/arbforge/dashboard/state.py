@@ -15,6 +15,11 @@ from decimal import Decimal
 from typing import Any
 
 from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.fetcher.planner import (
+    kickoffs_from_db,
+    last_credits_remaining,
+    plan_fetches,
+)
 from soccer_quant.arbforge.models.report import calibration_bins
 from soccer_quant.arbforge.oddsmath import format_american
 from soccer_quant.arbforge.paper import attribution, summarize
@@ -52,6 +57,8 @@ def _gates(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "n_bets": betting.get("n_bets"),
                 "roi": betting.get("roi"),
                 "avg_clv": betting.get("avg_clv"),
+                "clv_p_value": (report.get("clv_t_test") or {}).get("p_value"),
+                "clv_alpha": (report.get("clv_t_test") or {}).get("alpha"),
             }
         )
     return out
@@ -99,6 +106,12 @@ def build_state(
     gates = _gates(conn)
     ev_trusted = any(g["model"] == EV_METHOD_NAME and g["passed"] for g in gates)
     result = scan(conn, settings, now=now)
+    plan = plan_fetches(
+        kickoffs_from_db(conn, now=now),
+        now=now,
+        settings=settings,
+        credits_remaining=last_credits_remaining(conn),
+    )
     summary = summarize(conn, starting_bankroll=settings.bankroll)
     last_fetch = conn.execute(
         "SELECT fetched_at, credits_remaining FROM api_fetches ORDER BY fetch_id DESC LIMIT 1"
@@ -225,6 +238,13 @@ def build_state(
             }
             for a in attribution(conn)
         ],
+        "plan": [
+            {"at": f.at.isoformat(), "sport": f.sport_key, "kind": f.kind, "credits": f.credits}
+            for f in plan.fetches[:12]
+        ],
+        "plan_dropped": len(plan.dropped),
+        "plan_credits": plan.credits,
+        "plan_budget": plan.budget,
         "reliability": reliability(conn),
         "clv_hist": clv_histogram(conn),
     }

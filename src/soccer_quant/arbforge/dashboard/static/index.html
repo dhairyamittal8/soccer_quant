@@ -80,6 +80,10 @@
   <h2>Model trust gate</h2>
   <div class="tablewrap" id="gates"></div>
 
+  <h2>Odds fetch plan (credit-aware)</h2>
+  <div class="sub" id="plansub"></div>
+  <div class="tablewrap" id="plan"></div>
+
   <h2>Paper ledger (latest 50)</h2>
   <div class="tablewrap" id="ledger"></div>
 
@@ -282,9 +286,20 @@ function render(s) {
     {label: "Bets", num: true, get: r => r.n_bets ?? "n/a"},
     {label: "ROI", num: true, get: r => pct(r.roi), tone: r => tone(r.roi)},
     {label: "Avg CLV", num: true, get: r => pct(r.avg_clv, 2), tone: r => tone(r.avg_clv)},
+    {label: "CLV p / α", num: true, get: r => r.clv_p_value == null ? "n/a"
+      : `${r.clv_p_value.toPrecision(2)} / ${r.clv_alpha.toPrecision(2)}`},
     {label: "Failed checks", get: r => r.failed_checks.join(", ") || "-"},
     {label: "Evaluated", get: r => when(r.evaluated_at)},
   ], s.gates, "No backtest recorded yet. Run: python -m soccer_quant.arbforge.backtest --csv <dir> --record"));
+
+  $("plansub").textContent = `Next ${(s.plan || []).length} planned sweeps · ~${s.plan_credits ?? 0} credits planned`
+    + ` · budget ${s.plan_budget ?? "unknown"}` + (s.plan_dropped ? ` · ${s.plan_dropped} dropped for budget` : "");
+  $("plan").replaceChildren(table([
+    {label: "When", get: r => when(r.at)},
+    {label: "League", get: r => r.sport},
+    {label: "Kind", get: r => r.kind === "closing" ? tag("closing", "ok") : tag("prematch")},
+    {label: "Credits", num: true, get: r => r.credits},
+  ], s.plan || [], "Nothing planned. Run: python -m soccer_quant.arbforge.fetcher events"));
 
   $("ledger").replaceChildren(table([
     {label: "#", num: true, get: r => r.id},
