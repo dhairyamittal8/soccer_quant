@@ -41,6 +41,10 @@ class ScanResult:
 
 
 def scan(conn: sqlite3.Connection, settings: ArbForgeSettings, *, now: datetime) -> ScanResult:
+    """Sizing uses the live paper bankroll (start + settled P&L), so the 5%
+    per-bet cap and the fixture cap stay correct after wins and drawdowns."""
+    live = current_bankroll(conn, settings.bankroll)
+    settings = settings.model_copy(update={"bankroll": max(live, Decimal("0.01"))})
     books = load_books(
         conn,
         now=now,
@@ -76,38 +80,60 @@ def _cap_fixture_exposure(
     conn: sqlite3.Connection, bets: list[EvOpportunity], settings: ArbForgeSettings
 ) -> list[EvOpportunity]:
     """Apply the per-fixture cap in EV order (`bets` arrive sorted by EV).
-    Bets already in the ledger at the same price don't count twice: they
-    are de-duplicated at logging time, so only *other* open exposure counts."""
-    logged = {
-        (r["event_id"], r["bookmaker"], r["market"], r["point"], r["outcome"], r["price"])
-        for r in conn.execute(
-            """SELECT b.event_id, b.bookmaker, b.market, b.point, b.outcome, b.price
-               FROM paper_bets b LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
-               WHERE s.bet_id IS NULL AND b.kind = 'ev'"""
-        ).fetchall()
-    }
+
+    A bet already in the ledger (same event, book, market, point, outcome and
+    price) keeps its **logged** stake. It will be de-duplicated at logging
+    time, and its exposure is already in `open_exposure`, so it neither
+    consumes nor frees room. Only genuinely new proposals are capped,
+    against the true ledger exposure.
+    """
+    logged: dict[tuple[str, str, str, str, str, str], Decimal] = {}
+    for r in conn.execute(
+        """SELECT b.event_id, b.bookmaker, b.market, b.point, b.outcome, b.price, b.stake
+           FROM paper_bets b LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id
+           WHERE s.bet_id IS NULL AND b.kind = 'ev'"""
+    ).fetchall():
+        key = (r["event_id"], r["bookmaker"], r["market"], r["point"], r["outcome"], r["price"])
+        logged[key] = logged.get(key, Decimal(0)) + Decimal(r["stake"])
     exposure = open_exposure(conn)
-    for b in bets:
+    new: list[int] = []
+    out: list[EvOpportunity] = list(bets)
+    for i, b in enumerate(bets):
         key = (b.event.event_id, b.bookmaker, b.market, b.point, b.outcome, str(b.price))
+        if b.suspect:
+            # Logged with stake 0 by log_scan: never consumes fixture room.
+            if b.sizing.stake != 0:
+                out[i] = replace(b, sizing=replace(b.sizing, stake=Decimal(0)))
+            continue
         if key in logged:
-            exposure[b.event.event_id] -= b.sizing.stake
+            if logged[key] != b.sizing.stake:
+                out[i] = replace(
+                    b, sizing=replace(b.sizing, stake=logged[key], reason="already logged")
+                )
+        else:
+            new.append(i)
     capped = apply_fixture_cap(
-        [(b.event.event_id, b.sizing.stake) for b in bets],
+        [(bets[i].event.event_id, bets[i].sizing.stake) for i in new],
         open_exposure=exposure,
         settings=settings,
     )
-    out = []
-    for b, stake in zip(bets, capped, strict=True):
+    for i, stake in zip(new, capped, strict=True):
+        b = bets[i]
         if stake == b.sizing.stake:
-            out.append(b)
             continue
         reason = (
             "dropped by fixture cap"
             if stake == 0
             else f"shrunk by fixture cap from {b.sizing.stake}"
         )
-        out.append(replace(b, sizing=replace(b.sizing, stake=stake, reason=reason)))
+        out[i] = replace(b, sizing=replace(b.sizing, stake=stake, reason=reason))
     return out
+
+
+def current_bankroll(conn: sqlite3.Connection, start: Decimal) -> Decimal:
+    """Paper bankroll for sizing: starting bankroll plus settled P&L."""
+    row = conn.execute("SELECT pnl FROM bet_settlements").fetchall()
+    return start + sum((Decimal(r["pnl"]) for r in row), Decimal(0))
 
 
 __all__ = [
@@ -120,6 +146,7 @@ __all__ = [
     "ScanResult",
     "SharpMove",
     "SteamTag",
+    "current_bankroll",
     "expected_outcomes",
     "find_arbs",
     "find_ev_bets",

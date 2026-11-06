@@ -17,7 +17,7 @@ EV is `p * price - 1`, via `pricing.expected_value.expected_values`.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from statistics import median
 
@@ -99,6 +99,11 @@ def find_ev_bets(books: list[MarketBook], settings: ArbForgeSettings) -> list[Ev
             ):
                 if evaluation.expected_value < settings.min_ev:
                     continue
+                suspect = evaluation.expected_value > settings.max_plausible_ev
+                sizing = size_ev_bet(evaluation, settings)
+                if suspect:
+                    # Zero before the fixture cap, so it can't take room from real bets.
+                    sizing = replace(sizing, stake=Decimal(0), reason="suspect: implausible EV")
                 found.append(
                     EvOpportunity(
                         event=book.event,
@@ -110,8 +115,8 @@ def find_ev_bets(books: list[MarketBook], settings: ArbForgeSettings) -> list[Ev
                         fair_probability=fair,
                         evaluation=evaluation,
                         consensus_source=consensus.source,
-                        sizing=size_ev_bet(evaluation, settings),
-                        suspect=evaluation.expected_value > settings.max_plausible_ev,
+                        sizing=sizing,
+                        suspect=suspect,
                     )
                 )
     return sorted(found, key=lambda o: o.expected_value, reverse=True)

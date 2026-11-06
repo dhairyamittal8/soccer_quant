@@ -199,13 +199,14 @@ def test_scan_end_to_end(conn: sqlite3.Connection) -> None:
 class TestFixtureExposure:
     def test_two_ev_bets_on_one_fixture_are_capped(self, conn: sqlite3.Connection) -> None:
         add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
-        add_book(conn, "fanduel", h2h("2.90", "3.40", "3.50"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
         add_book(conn, "betmgm", h2h("2.10", "3.40", "4.80"))
         uncapped = scan(conn, ArbForgeSettings(max_fixture_fraction=1.0), now=NOW)
+        assert not any(b.suspect for b in uncapped.ev_bets)
         total = sum(b.sizing.stake for b in uncapped.ev_bets)
-        assert total > Decimal("5")  # the scenario genuinely exceeds a $5 cap
-        capped = scan(conn, ArbForgeSettings(max_fixture_fraction=0.05), now=NOW)
-        assert sum(b.sizing.stake for b in capped.ev_bets) <= Decimal("5")
+        assert total > Decimal("4")  # the scenario genuinely exceeds a $4 cap
+        capped = scan(conn, ArbForgeSettings(max_fixture_fraction=0.04), now=NOW)
+        assert sum(b.sizing.stake for b in capped.ev_bets) <= Decimal("4")
         assert capped.ev_bets[0].sizing.stake == uncapped.ev_bets[0].sizing.stake  # best EV first
         assert any("fixture cap" in b.sizing.reason for b in capped.ev_bets)
 
@@ -309,3 +310,70 @@ class TestPalpableGuard:
         assert {r["kind"] for r in rows} == {"arb", "ev"}
         assert all(Decimal(r["stake"]) == 0 for r in rows)
         assert all(r["trusted"] == 0 for r in rows)
+
+
+class TestReviewRegressions:
+    def test_logged_zero_stake_does_not_free_room(self, conn: sqlite3.Connection) -> None:
+        """Review #2: a bet logged at stake 0 (dropped by the cap) must not
+        later be netted at its current stake, which would breach the cap."""
+        from soccer_quant.arbforge.paper import log_scan
+        from soccer_quant.arbforge.scanner import open_exposure
+
+        settings = ArbForgeSettings(max_fixture_fraction=0.04)  # $4 per fixture
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
+        add_book(conn, "betmgm", h2h("2.10", "3.40", "4.80"))
+        log_scan(conn, scan(conn, settings, now=NOW), ev_trusted=False)
+        assert open_exposure(conn)["e1"] <= Decimal("4")
+        # A new +EV price appears on the same fixture.
+        add_book(conn, "betrivers", h2h("2.10", "4.10", "3.50"), at=NOW - timedelta(minutes=1))
+        log_scan(conn, scan(conn, settings, now=NOW + timedelta(minutes=1)), ev_trusted=False)
+        assert open_exposure(conn)["e1"] <= Decimal("4")
+
+    def test_suspect_bets_do_not_consume_room(self, conn: sqlite3.Connection) -> None:
+        """Review #3."""
+        settings = ArbForgeSettings(max_fixture_fraction=0.05)
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))  # real edge on Home
+        add_book(conn, "betmgm", h2h("2.10", "3.40", "9.00"))  # implausible Away
+        result = scan(conn, settings, now=NOW)
+        suspect = [b for b in result.ev_bets if b.suspect]
+        real = [b for b in result.ev_bets if not b.suspect]
+        assert suspect
+        assert all(b.sizing.stake == 0 for b in suspect)
+        assert real[0].sizing.stake > 0
+
+    def test_sizing_uses_live_bankroll(self, conn: sqlite3.Connection) -> None:
+        """Review #7: after a $40 settled loss, stakes are capped at 5% of $60."""
+        from soccer_quant.arbforge.scanner import current_bankroll
+
+        add_event(conn, "old", kickoff=NOW - timedelta(days=2))
+        conn.execute(
+            """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
+               outcome, point, price, stake, fair_probability, expected_value,
+               probability_source, trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                db.to_iso(NOW - timedelta(days=3)),
+                "ev",
+                "g",
+                "old",
+                "fd",
+                "h2h",
+                "Home",
+                "",
+                "2.0",
+                "40",
+                0.6,
+                0.2,
+                "s",
+                1,
+                "t",
+            ),
+        )
+        conn.execute("INSERT INTO bet_settlements VALUES (1, 'loss', '-40', ?)", (db.to_iso(NOW),))
+        assert current_bankroll(conn, Decimal(100)) == Decimal(60)
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
+        result = scan(conn, S, now=NOW)
+        assert result.ev_bets
+        assert all(b.sizing.stake <= Decimal("3.00") for b in result.ev_bets)  # 5% of 60
