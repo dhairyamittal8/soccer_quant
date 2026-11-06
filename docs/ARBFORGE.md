@@ -72,12 +72,25 @@ gate row. Run the backtest with `--synthetic` for an offline smoke test
 
 ## Daily paper loop
 
+One cron line runs the whole loop: planned odds sweeps, scan and log, closing
+lines, scores (only once a flagged match should be over, at most hourly per
+league) and settlement.
+
+```cron
+*/5 * * * * cd /path/to/soccer_quant && uv run python -m soccer_quant.arbforge.fetcher tick >> data/tick.log 2>&1
+```
+
+Run `... arbforge.fetcher events` (free) a few times a day so the planner knows
+the kickoffs, and `... arbforge report` once a day. Each step also has its own
+command:
+
 | Step | Command | Credits |
 |---|---|---|
 | What's missing? (key, data, gate, credits, hosts) | `uv run python -m soccer_quant.arbforge doctor --network` | 0 |
 | Estimate cost | `uv run python -m soccer_quant.arbforge.fetcher cost` | 0 |
 | Refresh kickoff times | `... arbforge.fetcher events` | 0 (free endpoint) |
 | See the budgeted schedule | `... arbforge.fetcher plan` | 0 |
+| **Whole loop on autopilot (cron every 5 min)** | `... arbforge.fetcher tick` | planned sweeps + ~2 per league when results are due |
 | Automate odds pulls (cron every 5 min) | `... arbforge.fetcher due` | planned sweeps only |
 | Manual odds sweep | `... arbforge.fetcher odds` | ~12 per sweep |
 | Scan and log flags | `uv run python -m soccer_quant.arbforge scan` | 0 |

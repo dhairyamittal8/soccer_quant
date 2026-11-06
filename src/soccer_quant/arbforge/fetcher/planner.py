@@ -155,3 +155,32 @@ def mark_ran(conn: sqlite3.Connection, fetch: PlannedFetch, *, now: datetime) ->
             "INSERT OR IGNORE INTO planned_runs VALUES (?,?,?,?)",
             (fetch.sport_key, fetch.kind, to_iso(fetch.at), to_iso(now)),
         )
+
+
+SETTLE_AFTER = timedelta(hours=2, minutes=30)
+"""A match is normally final this long after kickoff."""
+SCORES_LOOKBACK = timedelta(days=3)
+"""The scores endpoint's `daysFrom` limit."""
+
+
+def sports_needing_scores(
+    conn: sqlite3.Connection, *, now: datetime, min_interval: timedelta = timedelta(hours=1)
+) -> list[str]:
+    """Sports worth a (2-credit) scores call now: some flagged event kicked off
+    more than `SETTLE_AFTER` ago (within the endpoint's 3-day window) and has
+    no result yet, and the sport's scores weren't fetched in `min_interval`."""
+    rows = conn.execute(
+        """SELECT DISTINCT e.sport_key FROM paper_bets b
+           JOIN events e ON e.event_id = b.event_id
+           LEFT JOIN results r ON r.event_id = e.event_id
+           WHERE r.event_id IS NULL AND e.commence_time < ? AND e.commence_time > ?
+             AND NOT EXISTS (SELECT 1 FROM api_fetches f WHERE f.endpoint = 'scores'
+                             AND f.sport_key = e.sport_key AND f.fetched_at > ?)
+           ORDER BY e.sport_key""",
+        (
+            to_iso(now - SETTLE_AFTER),
+            to_iso(now - SCORES_LOOKBACK),
+            to_iso(now - min_interval),
+        ),
+    ).fetchall()
+    return [r["sport_key"] for r in rows]

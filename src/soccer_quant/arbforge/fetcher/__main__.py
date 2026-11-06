@@ -1,4 +1,4 @@
-"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores,events,plan,due,record}`.
+"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores,events,plan,due,record,tick}`.
 
 - `cost`: print the estimated credits per odds sweep. Makes no network call.
 - `odds`: run one odds sweep into the SQLite store.
@@ -7,6 +7,9 @@
 - `plan`: show the credit-aware fetch schedule (closing sweeps first).
 - `record`: save a real odds response per sport as a test fixture, checked
   against the response contract (`fetcher.contract`).
+- `tick`: one cron tick of the whole paper loop: `due`, then scan and log
+  flags, record closing lines, fetch scores only when unsettled flagged
+  matches should be over (at most hourly per league), and settle.
 - `due`: run the planned fetches that are due now. Point cron at this
   every ~5 minutes: `*/5 * * * * uv run python -m soccer_quant.arbforge.fetcher due`.
 
@@ -38,6 +41,7 @@ from soccer_quant.arbforge.fetcher.planner import (
     last_credits_remaining,
     mark_ran,
     plan_fetches,
+    sports_needing_scores,
 )
 from soccer_quant.arbforge.fetcher.store import ingest_events, record_fetch
 from soccer_quant.arbforge.fetcher.sweep import SweepReport, odds_sweep, scores_sweep
@@ -143,10 +147,39 @@ def _record(
     return status
 
 
+def _tick(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
+    """One cron tick of the whole paper loop (paper only; nothing is placed):
+    planned odds sweeps -> scan + log flags -> closing lines -> scores (only
+    when unsettled flagged matches should be over, at most hourly per league)
+    -> settle."""
+    from soccer_quant.arbforge.__main__ import EV_METHOD_NAME, gate_passed
+    from soccer_quant.arbforge.paper import capture_closing_lines, log_scan, settle_bets
+    from soccer_quant.arbforge.scanner import scan
+
+    status = _due(client, conn, settings)
+    now = utc_now()
+    result = scan(conn, settings, now=now)
+    logged = log_scan(conn, result, ev_trusted=gate_passed(conn, EV_METHOD_NAME))
+    closing = capture_closing_lines(conn, settings, now=now)
+    sports = sports_needing_scores(conn, now=now)
+    if sports and status == 0:
+        report = scores_sweep(client, conn, settings.model_copy(update={"sports": tuple(sports)}))
+        _print_report(report)
+        status = 1 if report.stopped_on_reserve else 0
+    settled = settle_bets(conn, now=now)
+    print(
+        f"tick: flags new={logged.new_bets} closes={closing.captured} "
+        f"(missing {closing.missing}) scores={','.join(sports) or '-'} settled={settled}"
+        + (f" HALT: {result.halt}" if result.halt else "")
+    )
+    return status
+
+
 def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge-fetch", description=__doc__)
     parser.add_argument(
-        "command", choices=["cost", "odds", "scores", "events", "plan", "due", "record"]
+        "command",
+        choices=["cost", "odds", "scores", "events", "plan", "due", "record", "tick"],
     )
     parser.add_argument(
         "--fixture-dir",
@@ -186,6 +219,8 @@ def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -
             return _events(client, conn, settings)
         if args.command == "due":
             return _due(client, conn, settings)
+        if args.command == "tick":
+            return _tick(client, conn, settings)
         if args.command == "record":
             return _record(client, conn, settings, args.fixture_dir)
         sweep = odds_sweep if args.command == "odds" else scores_sweep

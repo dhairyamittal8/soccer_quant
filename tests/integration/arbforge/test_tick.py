@@ -1,0 +1,139 @@
+"""`fetcher tick`: the whole paper loop in one cron command (backlog #39).
+
+Real SQLite file, scripted HttpClient, no network.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+import pytest
+
+from soccer_quant.arbforge import db
+from soccer_quant.arbforge.fetcher.__main__ import main as fetcher
+from soccer_quant.arbforge.fetcher.planner import sports_needing_scores
+from soccer_quant.data.providers.http import HttpResponse
+
+
+@dataclass
+class Http:
+    """Scripted stand-in for The Odds API (same as test_cli_chain)."""
+
+    responses: list[tuple[Any, int]]
+    paths: list[str] = field(default_factory=list)
+
+    def get(
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
+        self.paths.append(url.split("/v4")[1])
+        body, remaining = self.responses.pop(0)
+        return HttpResponse(
+            status_code=200,
+            content=json.dumps(body).encode(),
+            headers={"x-requests-remaining": str(remaining)},
+            url=f"{url}?{urlencode(dict(params or {}))}",
+        )
+
+
+def iso(t: datetime) -> str:
+    return t.isoformat().replace("+00:00", "Z")
+
+
+def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "af.sqlite3"
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", "k")
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(path))
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl"]')
+    return path
+
+
+def _flag(conn: Any, eid: str, kickoff: datetime) -> None:
+    conn.execute(
+        "INSERT INTO events VALUES (?,?,?,?,?)", (eid, "soccer_epl", db.to_iso(kickoff), "A", "B")
+    )
+    conn.execute(
+        """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
+           outcome, point, price, stake, fair_probability, expected_value,
+           probability_source, trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            db.to_iso(kickoff - timedelta(hours=2)),
+            "ev",
+            eid,
+            eid,
+            "fanduel",
+            "h2h",
+            "A",
+            "",
+            "2.50",
+            "4.00",
+            0.45,
+            0.12,
+            "sharp:pinnacle",
+            1,
+            "t",
+        ),
+    )
+
+
+def test_scores_only_when_a_flagged_match_should_be_over() -> None:
+    now = datetime(2026, 11, 7, 18, tzinfo=UTC)
+    conn = db.connect(":memory:")
+    _flag(conn, "late", now - timedelta(hours=1))  # still in play
+    assert sports_needing_scores(conn, now=now) == []
+    _flag(conn, "done", now - timedelta(hours=3))
+    assert sports_needing_scores(conn, now=now) == ["soccer_epl"]
+    conn.execute(
+        "INSERT INTO api_fetches (fetched_at, endpoint, sport_key, status_code) VALUES (?,?,?,?)",
+        (db.to_iso(now - timedelta(minutes=20)), "scores", "soccer_epl", 200),
+    )
+    assert sports_needing_scores(conn, now=now) == []  # fetched < 1h ago
+    conn.execute("INSERT INTO results VALUES ('done', 1, 0, ?)", (db.to_iso(now),))
+    conn.execute("INSERT INTO results VALUES ('late', 0, 0, ?)", (db.to_iso(now),))
+    assert sports_needing_scores(conn, now=now + timedelta(hours=2)) == []  # resolved
+
+
+def test_tick_fetches_scores_and_settles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _env(monkeypatch, tmp_path)
+    now = datetime.now(UTC)
+    kickoff = now - timedelta(hours=3)
+    conn = db.connect(path)
+    _flag(conn, "evt-1", kickoff)
+    conn.commit()
+    conn.close()
+    scores = [
+        {
+            "id": "evt-1",
+            "sport_key": "soccer_epl",
+            "commence_time": iso(kickoff),
+            "completed": True,
+            "home_team": "A",
+            "away_team": "B",
+            "scores": [{"name": "A", "score": "2"}, {"name": "B", "score": "0"}],
+            "last_update": iso(now),
+        }
+    ]
+    http = Http([(scores, 390)])
+    assert fetcher(["tick"], http=http) == 0
+    assert http.paths == ["/sports/soccer_epl/scores"]
+    out = capsys.readouterr().out
+    assert "settled=1" in out
+    conn = db.connect(path)
+    assert conn.execute("SELECT result FROM effective_settlements").fetchone()["result"] == "win"
+
+    # Next tick: nothing due, nothing to settle, no paid call.
+    http2 = Http([])
+    assert fetcher(["tick"], http=http2) == 0
+    assert http2.paths == []
+    assert "settled=0" in capsys.readouterr().out
