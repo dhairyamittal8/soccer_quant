@@ -17,7 +17,7 @@ from typing import Any
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.models.report import calibration_bins
 from soccer_quant.arbforge.oddsmath import format_american
-from soccer_quant.arbforge.paper import summarize
+from soccer_quant.arbforge.paper import attribution, summarize
 from soccer_quant.arbforge.scanner import scan
 
 EV_METHOD_NAME = "consensus_ev"
@@ -209,6 +209,18 @@ def build_state(
             for r in recent
         ],
         "gates": gates,
+        "attribution": [
+            {
+                "segment": a.segment,
+                "flagged": a.flagged,
+                "settled": a.settled,
+                "pnl": float(a.pnl),
+                "roi": a.roi,
+                "avg_clv": a.avg_clv,
+                "clv_count": a.clv_count,
+            }
+            for a in attribution(conn)
+        ],
         "reliability": reliability(conn),
         "clv_hist": clv_histogram(conn),
     }

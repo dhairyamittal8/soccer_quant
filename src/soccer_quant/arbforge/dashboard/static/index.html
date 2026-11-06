@@ -74,6 +74,9 @@
   <h2>+EV vs no-vig consensus (live)</h2>
   <div class="tablewrap" id="ev"></div>
 
+  <h2>Where the edge comes from</h2>
+  <div class="tablewrap" id="attribution"></div>
+
   <h2>Model trust gate</h2>
   <div class="tablewrap" id="gates"></div>
 
@@ -256,6 +259,16 @@ function render(s) {
      tone: r => r.steam && r.steam.stale ? "pos" : ""},
     {label: "Note", get: r => r.stake > 0 ? (s.ev_trusted ? "" : tag("untrusted", "bad")) : r.reason},
   ], s.ev_bets, "No +EV prices above the threshold right now."));
+
+  $("attribution").replaceChildren(table([
+    {label: "Segment", get: r => r.segment},
+    {label: "Flagged", num: true, get: r => r.flagged},
+    {label: "Settled", num: true, get: r => r.settled},
+    {label: "P&L", num: true, get: r => money(r.pnl), tone: r => tone(r.pnl)},
+    {label: "ROI", num: true, get: r => pct(r.roi), tone: r => tone(r.roi)},
+    {label: "Avg CLV", num: true, get: r => pct(r.avg_clv, 2), tone: r => tone(r.avg_clv)},
+    {label: "CLV n", num: true, get: r => r.clv_count},
+  ], s.attribution || [], "Nothing flagged yet."));
 
   $("gates").replaceChildren(table([
     {label: "Strategy", get: r => r.model},

@@ -143,3 +143,32 @@ class TestLifecycle:
             for r in conn.execute("SELECT trusted FROM paper_bets").fetchall()
             if r["trusted"] == 1
         )
+
+
+def test_attribution_segments(conn: sqlite3.Connection) -> None:
+    from soccer_quant.arbforge.paper import attribution
+
+    seed_opportunities(conn)
+    log_scan(conn, scan(conn, S, now=NOW), ev_trusted=False)
+    close_at = KICKOFF - timedelta(minutes=5)
+    for book in ("pinnacle", "draftkings", "fanduel", "betmgm"):
+        add_book(conn, book, h2h("2.20", "3.50", "3.50"), at=close_at)
+    capture_closing_lines(conn, S, now=KICKOFF + timedelta(minutes=1))
+    conn.execute("INSERT INTO results VALUES ('e1', 1, 0, ?)", (db.to_iso(KICKOFF),))
+    settle_bets(conn, now=KICKOFF + timedelta(hours=3))
+    segs = {s.segment: s for s in attribution(conn)}
+    assert {"kind:arb", "kind:ev", "source:sharp:pinnacle", "steam:none"} <= set(segs)
+    total = segs["kind:arb"].flagged + segs["kind:ev"].flagged
+    assert total == conn.execute("SELECT COUNT(*) FROM paper_bets").fetchone()[0]
+    ev = segs["kind:ev"]
+    assert ev.clv_count == ev.flagged
+    assert ev.pnl == sum(
+        (
+            Decimal(r["pnl"])
+            for r in conn.execute(
+                "SELECT s.pnl FROM paper_bets b JOIN bet_settlements s USING (bet_id) "
+                "WHERE b.kind='ev'"
+            )
+        ),
+        Decimal(0),
+    )

@@ -19,6 +19,7 @@ from collections.abc import Sequence
 
 from soccer_quant.arbforge.db import connect, utc_now
 from soccer_quant.arbforge.paper import (
+    attribution,
     capture_closing_lines,
     log_scan,
     settle_bets,
@@ -113,6 +114,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"missing_close={s.missing_closing}\n"
                 f"gate {EV_METHOD_NAME}: {gate}"
             )
+            for seg in attribution(conn):
+                print(
+                    f"  {seg.segment:<28} flagged={seg.flagged:<4} settled={seg.settled:<4} "
+                    f"pnl={seg.pnl} roi={_fmt(seg.roi)} avg_clv={_fmt(seg.avg_clv)}"
+                )
     finally:
         conn.close()
     return 0

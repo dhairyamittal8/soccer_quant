@@ -367,11 +367,80 @@ def summarize(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SegmentStats:
+    segment: str
+    flagged: int
+    staked_bets: int
+    settled: int
+    total_staked: Decimal
+    pnl: Decimal
+    roi: float | None
+    clv_count: int
+    avg_clv: float | None
+
+
+def _segments(kind: str, source: str, reason: str) -> list[str]:
+    out = [f"kind:{kind}"]
+    if kind == "ev":
+        out.append(f"source:{source.split('(')[0]}")
+        if "stale soft line" in reason:
+            out.append("steam:stale")
+        elif "sharp moved" in reason:
+            out.append("steam:moved")
+        else:
+            out.append("steam:none")
+    return out
+
+
+def attribution(conn: sqlite3.Connection) -> list[SegmentStats]:
+    """Ledger performance per segment (kind, consensus source, steam tag), so
+    you can see which kind of flag actually makes money and beats the close."""
+    rows = conn.execute(
+        """SELECT b.kind, b.probability_source, b.reason, b.price, b.stake,
+                  c.closing_price, s.pnl
+           FROM paper_bets b
+           LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
+           LEFT JOIN bet_settlements s ON s.bet_id = b.bet_id"""
+    ).fetchall()
+    acc: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        for seg in _segments(r["kind"], r["probability_source"], r["reason"]):
+            acc.setdefault(seg, []).append(r)
+    out: list[SegmentStats] = []
+    for seg, members in sorted(acc.items()):
+        staked = [r for r in members if Decimal(r["stake"]) > 0]
+        settled = [r for r in staked if r["pnl"] is not None]
+        total = sum((Decimal(r["stake"]) for r in settled), _ZERO)
+        pnl = sum((Decimal(r["pnl"]) for r in settled), _ZERO)
+        clvs = [
+            float(Decimal(r["price"]) / Decimal(r["closing_price"]) - 1)
+            for r in members
+            if r["closing_price"] is not None
+        ]
+        out.append(
+            SegmentStats(
+                segment=seg,
+                flagged=len(members),
+                staked_bets=len(staked),
+                settled=len(settled),
+                total_staked=total,
+                pnl=pnl,
+                roi=float(pnl / total) if total > 0 else None,
+                clv_count=len(clvs),
+                avg_clv=sum(clvs) / len(clvs) if clvs else None,
+            )
+        )
+    return out
+
+
 __all__ = [
     "CLOSING_WINDOW",
     "ClosingReport",
     "LedgerSummary",
     "LogReport",
+    "SegmentStats",
+    "attribution",
     "bet_result",
     "capture_closing_lines",
     "log_scan",
