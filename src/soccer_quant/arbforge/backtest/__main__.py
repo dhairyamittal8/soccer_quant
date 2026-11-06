@@ -75,6 +75,22 @@ def render(report: BacktestReport) -> str:
             f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
             + ("  RUINED" if s.ruined else "")
         )
+    if report.totals_reports:
+        lines.append("")
+        lines.append("Over/Under 2.5")
+        lines.append(f"{'model':<26} {'logloss':>8} {'brier':>7} {'acc':>6} {'ece':>7}")
+        for name, r in report.totals_reports.items():
+            m = r.pooled
+            lines.append(
+                f"{name:<26} {m.log_loss:>8.4f} {m.brier:>7.4f} {m.accuracy:>6.3f} {m.ece:>7.4f}"
+            )
+        baseline_rows = [report.totals_baseline] if report.totals_baseline else []
+        for ts in [*report.totals_strategies.values(), *baseline_rows]:
+            lines.append(
+                f"{ts.name:<26} bets={ts.n_bets:<5} roi={_f(ts.roi, True):>8} "
+                f"maxDD={_f(ts.max_drawdown, True):>7} avgCLV={_f(ts.avg_clv, True):>8}"
+                + ("  RUINED" if ts.ruined else "")
+            )
     a = report.arbs
     lines.append("")
     lines.append(
@@ -100,6 +116,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     src.add_argument("--synthetic", action="store_true", help="generate synthetic seasons")
     parser.add_argument(
         "--models", default="elo,poisson,dixon_coles,lightgbm,blend_elo,blend_dixon_coles"
+    )
+    parser.add_argument(
+        "--totals-models",
+        default="poisson,dixon_coles",
+        help="Over/Under 2.5 models (comma-separated; empty string disables totals)",
     )
     parser.add_argument("--min-train-seasons", type=int, default=2)
     parser.add_argument("--min-bets", type=int, default=100)
@@ -131,6 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_train_seasons=args.min_train_seasons,
         min_bets=args.min_bets,
         synthetic=args.synthetic,
+        totals_models=[m.strip() for m in args.totals_models.split(",") if m.strip()],
     )
     print(render(report))
     if args.json:

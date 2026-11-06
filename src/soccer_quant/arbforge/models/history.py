@@ -13,7 +13,7 @@ Column conventions (football-data.co.uk notes.txt):
 - `Div, Date (dd/mm/yy[yy]), Time (UK), HomeTeam, AwayTeam, FTHG, FTAG`
 - Pre-closing 1X2: `<BOOK>H/D/A` for BOOK in B365, BW, IW, PS, WH, VC
 - Closing 1X2: `<BOOK>CH/CD/CA` (for example `PSCH`, `B365CH`)
-- Over/under 2.5: `B365>2.5`, `B365<2.5`, `P>2.5`, `P<2.5`, and closing
+- Over/under 2.5: `B365>2.5`, `P>2.5`, `Max>2.5`, `Avg>2.5` (and `<2.5`), and closing
   `B365C>2.5`, `PC>2.5`, ...
 
 A row with an unparseable date, team, or score is skipped and counted, not
@@ -46,8 +46,11 @@ SHARP_BOOK = "ps"
 """Pinnacle: the sharp reference, never a 'bettable' book in the replay."""
 SOFT_BOOKS: tuple[str, ...] = tuple(k for k in PRE_BOOKS if k != SHARP_BOOK)
 
-TOTALS_PRE: Mapping[str, str] = {"b365": "B365", "ps": "P"}
-TOTALS_CLOSE: Mapping[str, str] = {"b365": "B365C", "ps": "PC"}
+TOTALS_PRE: Mapping[str, str] = {"b365": "B365", "ps": "P", "max": "Max", "avg": "Avg"}
+TOTALS_CLOSE: Mapping[str, str] = {"b365": "B365C", "ps": "PC", "max": "MaxC", "avg": "AvgC"}
+SOFT_TOTALS_BOOKS: tuple[str, ...] = ("b365", "max")
+"""Bettable O/U 2.5 sources. `max` is football-data's best price across the
+books it tracks (line shopping). `avg` and Pinnacle (`ps`) are reference only."""
 
 Triple = tuple[Decimal, Decimal, Decimal]
 Pair = tuple[Decimal, Decimal]

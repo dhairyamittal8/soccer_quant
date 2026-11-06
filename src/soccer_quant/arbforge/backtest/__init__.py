@@ -9,7 +9,7 @@ result per strategy. Constant and market baselines are always included.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from soccer_quant.arbforge.backtest.gate import (
     REQUIRED_CHECKS,
@@ -51,6 +51,9 @@ class BacktestReport:
     gates: dict[str, GateResult]
     arbs: ArbScan
     synthetic: bool
+    totals_reports: dict[str, ModelReport] = field(default_factory=dict)
+    totals_strategies: dict[str, StrategyResult] = field(default_factory=dict)
+    totals_baseline: StrategyResult | None = None
 
 
 def run_backtest(
@@ -69,6 +72,7 @@ def run_backtest(
     min_bets: int = 100,
     synthetic: bool = False,
     on_block: Callable[[int, int], None] | None = None,
+    totals_models: Sequence[str] = ("poisson", "dixon_coles"),
 ) -> BacktestReport:
     names = list(dict.fromkeys([*BASELINES, *models]))
     extra = None
@@ -103,7 +107,13 @@ def run_backtest(
         gates[model] = GateResult(
             model=model, passed=gate.passed, checks=gate.checks, details=gate.details
         )
+    totals_reports, totals_strategies, totals_baseline = _run_totals(
+        matches, settings, totals_models, min_train_seasons, min_bets, synthetic, gates
+    )
     return BacktestReport(
+        totals_reports=totals_reports,
+        totals_strategies=totals_strategies,
+        totals_baseline=totals_baseline,
         walk_forward=wf,
         model_reports=reports,
         strategies=strategies,
@@ -112,6 +122,41 @@ def run_backtest(
         arbs=historical_arbs(test_matches, settings),
         synthetic=synthetic,
     )
+
+
+def _run_totals(
+    matches: Sequence[HistoricalMatch],
+    settings: ArbForgeSettings,
+    models: Sequence[str],
+    min_train_seasons: int,
+    min_bets: int,
+    synthetic: bool,
+    gates: dict[str, GateResult],
+) -> tuple[dict[str, ModelReport], dict[str, StrategyResult], StrategyResult | None]:
+    """Over/Under 2.5 walk-forward, replay, and gate. Gate names are prefixed
+    `totals_`, so `consensus_ev` (1X2) and `totals_consensus_ev` are distinct."""
+    from soccer_quant.arbforge.models import totals  # lazy: avoids an import cycle
+
+    if not models:
+        return {}, {}, None
+    names = list(dict.fromkeys([*BASELINES, *models]))
+    result = totals.run_totals_walk_forward(
+        matches, totals.totals_predictors(names), min_train_seasons=min_train_seasons
+    )
+    if not result.rows:
+        return {}, {}, None
+    reports = totals.evaluate_totals(result)
+    baseline = totals.replay_totals_naive(result, settings)
+    strategies: dict[str, StrategyResult] = {}
+    for model in [*models, CONSENSUS_EV]:
+        key = "market" if model == CONSENSUS_EV else model
+        name = f"totals_{model}"
+        strategies[name] = totals.replay_totals(name, result, key, settings)
+        g = evaluate_gate(
+            key, reports, strategies[name], baseline, min_bets=min_bets, synthetic=synthetic
+        )
+        gates[name] = GateResult(model=name, passed=g.passed, checks=g.checks, details=g.details)
+    return reports, strategies, baseline
 
 
 __all__ = [

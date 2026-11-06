@@ -40,6 +40,8 @@ from soccer_quant.models.gbm.dataset import TrainingFrame, TrainingRow
 from soccer_quant.models.poisson import model as poisson
 
 Probs = tuple[float, float, float]
+Lambdas = tuple[float, float, float]
+"""(lambda_home, lambda_away, rho)."""
 _SELECTIONS = (MatchWinnerSelection.HOME, MatchWinnerSelection.DRAW, MatchWinnerSelection.AWAY)
 
 
@@ -155,14 +157,15 @@ class PoissonModel:
     window: timedelta = timedelta(days=365)
     name: str = "poisson"
 
-    def predict(
+    def lambdas(
         self, history: Sequence[HistoricalMatch], targets: Sequence[HistoricalMatch]
-    ) -> list[Probs | None]:
+    ) -> list[Lambdas | None]:
+        """(lambda_home, lambda_away, rho=0) per target, fit as-of the block."""
         if not targets:
             return []
         start = min(t.kickoff for t in targets) - self.window
         fitted: dict[str, poisson.PoissonModel | None] = {}
-        out: list[Probs | None] = []
+        out: list[Lambdas | None] = []
         for m in targets:
             if m.league not in fitted:
                 window = _league_window(history, m.league, start)
@@ -174,8 +177,15 @@ class PoissonModel:
             lh, la = model.expected_goals(
                 CanonicalId(f"{m.league}:{m.home}"), CanonicalId(f"{m.league}:{m.away}")
             )
-            out.append(_probs_from_lambdas(lh, la))
+            out.append((lh, la, 0.0))
         return out
+
+    def predict(
+        self, history: Sequence[HistoricalMatch], targets: Sequence[HistoricalMatch]
+    ) -> list[Probs | None]:
+        return [
+            None if x is None else _probs_from_lambdas(*x) for x in self.lambdas(history, targets)
+        ]
 
 
 @dataclass
@@ -191,13 +201,14 @@ class DixonColesModel:
         init=False, default_factory=dict
     )
 
-    def predict(
+    def lambdas(
         self, history: Sequence[HistoricalMatch], targets: Sequence[HistoricalMatch]
-    ) -> list[Probs | None]:
+    ) -> list[Lambdas | None]:
+        """(lambda_home, lambda_away, rho) per target, from params fit as-of the block."""
         if not targets:
             return []
         block_start = min(t.kickoff for t in targets)
-        out: list[Probs | None] = []
+        out: list[Lambdas | None] = []
         for m in targets:
             cached = self._cache.get(m.league)
             if cached is None or block_start - cached[0] >= self.refit_every:
@@ -215,8 +226,15 @@ class DixonColesModel:
             lh, la = params.expected_goals(
                 CanonicalId(f"{m.league}:{m.home}"), CanonicalId(f"{m.league}:{m.away}")
             )
-            out.append(_probs_from_lambdas(lh, la, params.rho))
+            out.append((lh, la, params.rho))
         return out
+
+    def predict(
+        self, history: Sequence[HistoricalMatch], targets: Sequence[HistoricalMatch]
+    ) -> list[Probs | None]:
+        return [
+            None if x is None else _probs_from_lambdas(*x) for x in self.lambdas(history, targets)
+        ]
 
 
 @dataclass

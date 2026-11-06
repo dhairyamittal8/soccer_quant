@@ -71,7 +71,9 @@ def write_league(
     fields = ["Div", "Date", "Time", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR"]
     for b in _BOOKS:
         fields += [f"{b}H", f"{b}D", f"{b}A", f"{b}CH", f"{b}CD", f"{b}CA"]
-    fields += ["P>2.5", "P<2.5", "PC>2.5", "PC<2.5"]
+    for pre in ("P", "B365", "Max", "Avg"):
+        close = "PC" if pre == "P" else f"{pre}C"
+        fields += [f"{pre}>2.5", f"{pre}<2.5", f"{close}>2.5", f"{close}<2.5"]
     rows: list[dict[str, str]] = []
     for s in range(seasons):
         year = first_season + s
@@ -108,10 +110,17 @@ def write_league(
                 for side, p in zip("HDA", truth, strict=True):
                     row[f"{b}{side}"] = _price(rng, p, margin, noise)
                     row[f"{b}C{side}"] = _price(rng, p, margin, noise * 0.5)
-            row["P>2.5"] = _price(rng, p_over, 0.025, 0.03)
-            row["P<2.5"] = _price(rng, 1 - p_over, 0.025, 0.03)
-            row["PC>2.5"] = _price(rng, p_over, 0.025, 0.015)
-            row["PC<2.5"] = _price(rng, 1 - p_over, 0.025, 0.015)
+            for pre, margin, noise in (
+                ("P", 0.025, 0.03),
+                ("B365", 0.06, 0.04),
+                ("Max", 0.02, 0.04),
+                ("Avg", 0.05, 0.02),
+            ):
+                close = "PC" if pre == "P" else f"{pre}C"
+                row[f"{pre}>2.5"] = _price(rng, p_over, margin, noise)
+                row[f"{pre}<2.5"] = _price(rng, 1 - p_over, margin, noise)
+                row[f"{close}>2.5"] = _price(rng, p_over, margin, noise * 0.5)
+                row[f"{close}<2.5"] = _price(rng, 1 - p_over, margin, noise * 0.5)
             rows.append(row)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="latin-1") as fh:

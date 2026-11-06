@@ -233,15 +233,26 @@ def csv_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 class TestRunBacktest:
     def test_end_to_end(self, csv_dir: Path) -> None:
         matches = load_csvs(sorted(csv_dir.glob("*.csv"))).matches
-        report = run_backtest(matches, S, models=["elo"], min_bets=10, synthetic=True)
+        report = run_backtest(
+            matches, S, models=["elo"], min_bets=10, synthetic=True, totals_models=["poisson"]
+        )
         assert set(report.model_reports) == {"constant", "market", "elo"}
         assert set(report.strategies) == {"elo", CONSENSUS_EV}
-        assert set(report.gates) == {"elo", CONSENSUS_EV}
+        assert set(report.gates) == {
+            "elo",
+            CONSENSUS_EV,
+            "totals_poisson",
+            "totals_consensus_ev",
+        }
+        assert set(report.totals_reports) == {"constant", "market", "poisson"}
+        assert report.totals_baseline is not None
+
         assert not any(g.passed for g in report.gates.values())  # synthetic
         assert report.baseline.name == "favourite_flat"
         assert report.arbs.matches == len(report.walk_forward.rows)
-        for s in report.strategies.values():
-            assert all(b.stake <= S.max_stake for b in s.bets)
+        for s in [*report.strategies.values(), *report.totals_strategies.values()]:
+            for b in s.bets:  # 5% of the bankroll *before* this bet
+                assert b.stake <= Decimal("0.05") * (b.bankroll_after - b.pnl)
 
 
 class TestCli:
@@ -260,7 +271,19 @@ class TestCli:
         monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(dbp))
         out_json = tmp_path / "report.json"
         assert (
-            main(["--csv", str(csv_dir), "--models", "elo", "--record", "--json", str(out_json)])
+            main(
+                [
+                    "--csv",
+                    str(csv_dir),
+                    "--models",
+                    "elo",
+                    "--totals-models",
+                    "",
+                    "--record",
+                    "--json",
+                    str(out_json),
+                ]
+            )
             == 0
         )
         out = capsys.readouterr().out

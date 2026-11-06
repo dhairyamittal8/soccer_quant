@@ -10,7 +10,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 1 | End-to-end integration test: fake fetch → scan → log → close → scores → settle → verify | done |
 | 2 | Market-anchored blend model (logit pooling of model + Pinnacle, weight fit on training folds only) | done |
 | 3 | Calibration layer (Platt, fit on an inner training slice only) for any model | done |
-| 4 | Over/Under 2.5 in walk-forward + replay (scoreline models give P(over)) | todo |
+| 4 | Over/Under 2.5 in walk-forward + replay (scoreline models give P(over)) | done |
 | 5 | Gate: multiple-testing awareness (trial count, Bonferroni-style CLV t-test) | todo |
 | 6 | Stale-line / steam detection from stored snapshots (soft book lagging a Pinnacle move) | todo |
 | 7 | Fixture exposure cap across simultaneous flags (risk.gate FixtureCorrelationLimit) | todo |
@@ -21,3 +21,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
 - 16:11 UTC: #2 blend_<model> (log-linear pooling with Pinnacle, weights MLE on OOS preds only). Synthetic: blend_elo CLV -1.08% -> +1.32%, ROI -18% -> -1.4%; blend_dixon_coles CLV +2.10%. Still can't beat a near-truth synthetic market (expected).
 - 16:14 UTC: #3 calibrated_<model> (multiclass Platt: temperature + class biases, OOS-only fit). Synthetic: DC ECE 0.043->0.016, logloss 1.045->1.036, but standalone betting still loses: calibration alone is not edge; the market blend is what helps.
+- 16:26 UTC: #4 Over/Under 2.5: totals walk-forward (constant/market/poisson/dixon_coles), replay on bet365 + best-price, CLV vs Pinnacle close, gated as totals_*. Synthetic: totals_consensus_ev 266 bets, +3.5% CLV, all checks met (still never trusted: synthetic). Scoreline models -1.2% CLV.
