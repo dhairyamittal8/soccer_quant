@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+
+from soccer_quant.arbforge import db
+from soccer_quant.arbforge.config import ArbForgeSettings
+from soccer_quant.arbforge.scanner import (
+    find_arbs,
+    find_ev_bets,
+    load_books,
+    median_consensus,
+    scan,
+    shin_devig,
+)
+
+from .helpers import NOW, add_book, add_event, add_fetch, h2h
+
+S = ArbForgeSettings()
+
+
+@pytest.fixture
+def conn() -> sqlite3.Connection:
+    c = db.connect(":memory:")
+    add_event(c)
+    return c
+
+
+def books(conn: sqlite3.Connection) -> list:  # type: ignore[type-arg]
+    return load_books(conn, now=NOW, max_quote_age=timedelta(minutes=30))
+
+
+class TestLoadBooks:
+    def test_incomplete_h2h_book_is_excluded(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", {"Home": "2.5", "Away": "2.9"})
+        assert books(conn) == []
+
+    def test_stale_quotes_are_excluded(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.1", "3.5", "3.6"), at=NOW - timedelta(hours=2))
+        assert books(conn) == []
+
+    def test_started_events_are_excluded(self, conn: sqlite3.Connection) -> None:
+        add_event(conn, "live", kickoff=NOW - timedelta(minutes=1))
+        add_book(conn, "draftkings", h2h("2.1", "3.5", "3.6"), eid="live")
+        assert books(conn) == []
+
+    def test_latest_quote_wins(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.1", "3.5", "3.6"), at=NOW - timedelta(minutes=20))
+        add_book(conn, "draftkings", h2h("2.2", "3.4", "3.5"), at=NOW - timedelta(minutes=2))
+        (book,) = books(conn)
+        assert book.prices == (Decimal("2.2"), Decimal("3.4"), Decimal("3.5"))
+        assert book.outcomes == ("Home", "Draw", "Away")
+
+    def test_mismatched_book_update_times_are_excluded(self, conn: sqlite3.Connection) -> None:
+        fid = add_fetch(conn, NOW - timedelta(minutes=1))
+        for outcome, price, upd in [
+            ("Home", "2.1", NOW - timedelta(minutes=1)),
+            ("Draw", "3.5", NOW - timedelta(hours=3)),
+            ("Away", "3.6", NOW - timedelta(minutes=1)),
+        ]:
+            conn.execute(
+                """INSERT INTO quotes (fetch_id, event_id, bookmaker, market, outcome, point,
+                   price, book_last_update, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    fid,
+                    "e1",
+                    "fanduel",
+                    "h2h",
+                    outcome,
+                    "",
+                    price,
+                    db.to_iso(upd),
+                    db.to_iso(NOW - timedelta(minutes=1)),
+                ),
+            )
+        assert books(conn) == []
+
+    def test_totals_only_pair_same_point_and_unknown_markets_skipped(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        add_book(conn, "draftkings", {"Over": "1.9"}, market="totals", point="2.5")
+        add_book(conn, "draftkings", {"Under": "1.9"}, market="totals", point="3.5")
+        add_book(conn, "draftkings", {"Yes": "1.8", "No": "2.0"}, market="btts")
+        assert books(conn) == []
+
+
+class TestArbs:
+    def test_cross_book_three_way_arb(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.30", "3.30", "3.20"))
+        add_book(conn, "fanduel", h2h("2.00", "4.20", "3.10"))
+        add_book(conn, "betmgm", h2h("2.10", "3.40", "4.00"))
+        (arb,) = find_arbs(books(conn), S)
+        assert [(leg.outcome, leg.bookmaker) for leg in arb.legs] == [
+            ("Home", "draftkings"),
+            ("Draw", "fanduel"),
+            ("Away", "betmgm"),
+        ]
+        expected_sum = 1 / 2.30 + 1 / 4.20 + 1 / 4.00
+        assert arb.sizing.implied_sum == pytest.approx(expected_sum)
+        assert arb.margin == pytest.approx(1 / expected_sum - 1)
+        assert arb.sizing.alive
+
+    def test_sharp_book_is_never_an_arb_leg(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.30", "3.30", "3.20"))
+        add_book(conn, "pinnacle", h2h("2.00", "9.00", "9.00"))
+        assert find_arbs(books(conn), S) == []
+
+    def test_normal_vig_market_is_not_an_arb(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.10", "3.50", "3.60"))
+        add_book(conn, "fanduel", h2h("2.05", "3.40", "4.00"))
+        assert find_arbs(books(conn), S) == []
+
+    def test_below_min_margin_is_ignored(self, conn: sqlite3.Connection) -> None:
+        add_book(
+            conn, "draftkings", {"Over": "2.01", "Under": "1.80"}, market="totals", point="2.5"
+        )
+        add_book(conn, "fanduel", {"Over": "1.80", "Under": "2.00"}, market="totals", point="2.5")
+        # S = 1/2.01 + 1/2.00 = 0.9975 -> margin 0.25% < 0.5% threshold
+        assert find_arbs(books(conn), S) == []
+        loose = ArbForgeSettings(min_arb_margin=0.0)
+        assert len(find_arbs(books(conn), loose)) == 1
+
+
+class TestEv:
+    def test_ev_against_sharp_consensus(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.05", "3.40", "4.40"))
+        bets = find_ev_bets(books(conn), S)
+        assert [(b.bookmaker, b.outcome) for b in bets] == [("fanduel", "Away")]
+        bet = bets[0]
+        fair = shin_devig((Decimal("2.08"), Decimal("3.55"), Decimal("3.75")))[2]
+        assert bet.fair_probability == pytest.approx(fair)
+        assert bet.expected_value == pytest.approx(fair * 4.40 - 1)
+        assert bet.consensus_source == "sharp:pinnacle"
+        # ~13% EV on a long shot: quarter Kelly is $0.98 on $100, under the
+        # $1 min bet. Flagged but zero-staked, with the reason kept.
+        assert bet.sizing.stake == 0
+        assert "min bet" in bet.sizing.reason
+
+    def test_bigger_edge_gets_a_capped_stake(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
+        (bet,) = find_ev_bets(books(conn), S)
+        assert bet.outcome == "Home"
+        assert 0 < bet.sizing.stake <= S.max_stake
+
+    def test_fallback_median_consensus_is_leave_one_out(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.10", "3.50", "3.60"))
+        add_book(conn, "fanduel", h2h("2.12", "3.45", "3.55"))
+        add_book(conn, "betmgm", h2h("2.08", "3.55", "3.65"))
+        add_book(conn, "betrivers", h2h("2.10", "3.50", "4.60"))
+        bets = find_ev_bets(books(conn), S)
+        assert [(b.bookmaker, b.outcome) for b in bets] == [("betrivers", "Away")]
+        assert bets[0].consensus_source == "consensus:median(3)"
+
+    def test_too_few_books_for_fallback(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.10", "3.50", "3.60"))
+        add_book(conn, "fanduel", h2h("2.10", "3.50", "5.00"))
+        assert find_ev_bets(books(conn), S) == []
+
+    def test_median_consensus_sums_to_one(self, conn: sqlite3.Connection) -> None:
+        add_book(conn, "draftkings", h2h("2.10", "3.50", "3.60"))
+        add_book(conn, "fanduel", h2h("2.12", "3.45", "3.55"))
+        c = median_consensus(books(conn), 2)
+        assert c is not None
+        assert sum(c.probabilities) == pytest.approx(1.0)
+
+    def test_shin_falls_back_on_zero_margin_book(self) -> None:
+        probs = shin_devig((Decimal("2.0"), Decimal("2.0")))
+        assert probs == pytest.approx((0.5, 0.5))
+
+
+def test_scan_end_to_end(conn: sqlite3.Connection) -> None:
+    add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+    add_book(conn, "draftkings", h2h("2.30", "3.30", "3.20"))
+    add_book(conn, "fanduel", h2h("2.00", "4.20", "4.40"))
+    result = scan(conn, S, now=NOW)
+    assert result.books == 3
+    assert result.markets == 1
+    assert result.arbs
+    assert result.ev_bets
