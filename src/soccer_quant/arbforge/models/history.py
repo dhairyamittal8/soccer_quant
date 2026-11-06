@@ -24,6 +24,7 @@ for that book only.
 from __future__ import annotations
 
 import csv
+import io
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
@@ -90,6 +91,8 @@ class LoadReport:
     matches: list[HistoricalMatch] = field(default_factory=list)
     skipped_rows: int = 0
     files: int = 0
+    synthetic_rows: int = 0
+    """Rows written by `models.synthetic` (never trusted, never recorded)."""
 
 
 def _price(row: Mapping[str, str], col: str) -> Decimal | None:
@@ -132,6 +135,9 @@ def _kickoff(row: Mapping[str, str]) -> datetime:
     return datetime.combine(day, clock, tzinfo=UK).astimezone(UTC)
 
 
+SYNTHETIC_COLUMN = "ArbForgeSynthetic"
+"""Marker column that `models.synthetic.write_league` adds to every row."""
+
 SEASON_BREAK_DAYS = 35
 """A gap this long before a July-September match starts a new season. The
 shortest real summer break in the big leagues was 48 days (2020)."""
@@ -173,6 +179,8 @@ def parse_rows(rows: Iterable[Mapping[str, str]], report: LoadReport) -> None:
     """Parse one file's rows; seasons are assigned from that file's calendar."""
     parsed: list[HistoricalMatch] = []
     for row in rows:
+        if (row.get(SYNTHETIC_COLUMN) or "").strip():
+            report.synthetic_rows += 1
         try:
             kickoff = _kickoff(row)
             home, away = row["HomeTeam"].strip(), row["AwayTeam"].strip()
@@ -212,9 +220,7 @@ def load_csvs(paths: Iterable[Path]) -> LoadReport:
     """
     report = LoadReport()
     for path in sorted(paths):
-        # football-data.co.uk files are latin-1 with an occasional BOM.
-        with path.open(encoding="latin-1", newline="") as fh:
-            parse_rows(csv.DictReader(_strip_bom(fh)), report)
+        parse_rows(csv.DictReader(_strip_bom(io.StringIO(_decode(path.read_bytes())))), report)
         report.files += 1
     seen: set[str] = set()
     unique = []
@@ -224,6 +230,16 @@ def load_csvs(paths: Iterable[Path]) -> LoadReport:
             unique.append(m)
     report.matches = unique
     return report
+
+
+def _decode(raw: bytes) -> str:
+    """football-data.co.uk files are mostly latin-1, some newer ones UTF-8.
+    Try UTF-8 first, so an accented team name decodes the same in every
+    season and keeps one Elo history, then fall back to latin-1."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
 
 
 def _strip_bom(lines: Iterable[str]) -> Iterable[str]:

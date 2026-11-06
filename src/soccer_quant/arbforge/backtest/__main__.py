@@ -227,6 +227,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"(skipped rows: {loaded.skipped_rows})",
         file=sys.stderr,
     )
+    synthetic = args.synthetic or loaded.synthetic_rows > 0
+    if synthetic and not args.synthetic:
+        print(
+            f"SYNTHETIC: {loaded.synthetic_rows} rows carry the synthetic marker; "
+            "treating the run as synthetic (never trusted)",
+            file=sys.stderr,
+        )
+        if args.record:
+            parser.error("--record refused: the CSVs are synthetic-generator output")
     matches = loaded.matches
     if args.holdout_season is not None:
         matches = [m for m in matches if m.season < args.holdout_season]
@@ -241,9 +250,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         models=[m.strip() for m in args.models.split(",") if m.strip()],
         min_train_seasons=args.min_train_seasons,
         min_bets=args.min_bets,
-        synthetic=args.synthetic,
+        synthetic=synthetic,
         totals_models=[m.strip() for m in args.totals_models.split(",") if m.strip()],
-        cache_dir=None if args.no_cache or args.synthetic else settings.db_path.parent / "cache",
+        cache_dir=None if args.no_cache or synthetic else settings.db_path.parent / "cache",
     )
     print(render(report, settings=settings, ruin_sims=args.ruin_sims))
     if args.json:

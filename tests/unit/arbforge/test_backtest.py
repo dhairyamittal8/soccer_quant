@@ -231,7 +231,8 @@ class TestGate:
 @pytest.fixture(scope="module")
 def csv_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     d = tmp_path_factory.mktemp("fd")
-    write_league(d / "E0.csv", seasons=4, teams=12, seed=5)
+    # Unmarked: these CLI tests stand in for real football-data files.
+    write_league(d / "E0.csv", seasons=4, teams=12, seed=5, mark=False)
     return d
 
 
@@ -266,6 +267,18 @@ class TestCli:
     def test_record_refuses_weakened_gate(self, flag: list[str]) -> None:
         with pytest.raises(SystemExit):
             main(["--csv", "x.csv", "--record", *flag])
+
+    def test_marked_synthetic_csv_refuses_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(tmp_path / "af.sqlite3"))
+        path = write_league(tmp_path / "E0.csv", seasons=3, teams=6, seed=1)
+        with pytest.raises(SystemExit):
+            main(["--csv", str(path), "--record"])
+        assert "synthetic" in capsys.readouterr().err.lower()
+        args = ["--csv", str(path), "--models", "elo", "--totals-models", "", "--ruin-sims", "0"]
+        assert main(args) == 0
+        assert "SYNTHETIC DATA" in capsys.readouterr().out
 
     def test_synthetic_refuses_record(self) -> None:
         with pytest.raises(SystemExit):

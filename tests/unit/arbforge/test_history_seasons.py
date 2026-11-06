@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 from soccer_quant.arbforge.models.history import LoadReport, parse_rows
 
@@ -76,3 +77,18 @@ def test_normal_season_rollover() -> None:
     s = season_of(rows)
     assert s[date(2024, 5, 17)] == 2023
     assert s[date(2024, 8, 16)] == 2024
+
+
+def test_utf8_and_latin1_files_decode_to_the_same_name(tmp_path: Path) -> None:
+    from soccer_quant.arbforge.models.history import load_csvs
+
+    header = "Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG\n"
+    (tmp_path / "a.csv").write_bytes(
+        (header + "SP1,10/08/2023,20:00,Alavés,Getafe,1,0\n").encode("latin-1")
+    )
+    (tmp_path / "b.csv").write_bytes(
+        (header + "SP1,10/08/2024,20:00,Alavés,Getafe,1,0\n").encode("utf-8")
+    )
+    report = load_csvs(sorted(tmp_path.glob("*.csv")))
+    assert {m.home for m in report.matches} == {"Alavés"}
+    assert report.synthetic_rows == 0

@@ -19,6 +19,8 @@ import random
 from datetime import date, timedelta
 from pathlib import Path
 
+from soccer_quant.arbforge.models.history import SYNTHETIC_COLUMN
+
 _BOOKS = ("B365", "BW", "IW", "PS", "WH", "VC")
 
 
@@ -62,13 +64,20 @@ def write_league(
     seasons: int = 4,
     teams: int = 12,
     seed: int = 0,
+    mark: bool = True,
 ) -> Path:
-    """Write `seasons` double round-robin seasons for one league to `path`."""
+    """Write `seasons` double round-robin seasons for one league to `path`.
+
+    Rows carry `SYNTHETIC_COLUMN=1` (unless `mark=False`, for tests that
+    stand in for real data), so the backtest can't record a gate from them
+    even when they're passed with `--csv`."""
     rng = random.Random(seed)
     names = [f"{div}-Team{i:02d}" for i in range(teams)]
     attack = {t: rng.gauss(0.0, 0.25) for t in names}
     defence = {t: rng.gauss(0.0, 0.25) for t in names}
     fields = ["Div", "Date", "Time", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR"]
+    if mark:
+        fields.append(SYNTHETIC_COLUMN)
     for b in _BOOKS:
         fields += [f"{b}H", f"{b}D", f"{b}A", f"{b}CH", f"{b}CD", f"{b}CA"]
     for pre in ("P", "B365", "Max", "Avg"):
@@ -104,6 +113,8 @@ def write_league(
                 "FTAG": str(ag),
                 "FTR": "H" if hg > ag else "D" if hg == ag else "A",
             }
+            if mark:
+                row[SYNTHETIC_COLUMN] = "1"
             for b in _BOOKS:
                 sharp = b == "PS"
                 margin, noise = (0.025, 0.02) if sharp else (0.055, 0.035)
