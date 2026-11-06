@@ -216,11 +216,18 @@ def replay(bets: Sequence[LedgerBet], *, starting_balance: Decimal) -> ReplayRep
             book_type=BookType.L1_MBP,
         )
         instruments: dict[str, BettingInstrument] = {}
+        selections: dict[str, tuple[str, str, str, str]] = {}
         orders: dict[int, tuple[InstrumentId, int, Quantity]] = {}
         ticks: list[QuoteTick] = []
         for i, bet in enumerate(bets):
             instrument = betting_instrument(bet, price_precision=precision)
             key = instrument.id.value
+            selection = (bet.event_id, bet.market, bet.point, bet.outcome)
+            if selections.setdefault(key, selection) != selection:
+                # 28-bit hashed ids: refuse to merge two selections silently.
+                raise ValueError(
+                    f"Nautilus id collision: {selections[key]} and {selection} -> {key}"
+                )
             if key not in instruments:
                 instruments[key] = instrument
                 engine.add_instrument(instrument)

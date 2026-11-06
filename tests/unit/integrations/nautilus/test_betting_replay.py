@@ -152,3 +152,14 @@ def test_cli_verify(
     out = capsys.readouterr().out
     assert "fills=4/4" in out
     assert "MATCH" in out
+
+
+def test_hashed_id_collision_is_refused(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from soccer_quant.integrations.nautilus import betting
+
+    monkeypatch.setattr(betting, "_int_id", lambda *parts: 7)  # force every id to collide
+    bets = [b for b in load_ledger_bets(conn) if b.stake > 0]
+    with pytest.raises(ValueError, match="id collision"):
+        replay(bets, starting_balance=Decimal(100))
