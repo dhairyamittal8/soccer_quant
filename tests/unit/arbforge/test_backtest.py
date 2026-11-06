@@ -23,6 +23,7 @@ from soccer_quant.arbforge.backtest import (
     run_backtest,
 )
 from soccer_quant.arbforge.backtest.__main__ import main
+from soccer_quant.arbforge.backtest.gate import clv_t_test
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.models import HistoricalMatch, load_csvs
 from soccer_quant.arbforge.models.report import Metrics, ModelReport
@@ -299,3 +300,56 @@ class TestCli:
         out = capsys.readouterr().out
         assert "SYNTHETIC DATA" in out
         assert "never trusted" in out
+
+
+class TestClvSignificance:
+    def strat(self, clvs: list[float]) -> StrategyResult:
+        from soccer_quant.arbforge.backtest import BetRecord
+
+        r = StrategyResult("m", D(100))
+        for i, c in enumerate(clvs):
+            r.bets.append(
+                BetRecord(
+                    f"m{i}", T0, 0, "b365", D("2"), D("1"), 0.5, 0.0, c, None, True, D("0"), D(100)
+                )
+            )
+        return r
+
+    def test_bonferroni_makes_marginal_edges_fail(self) -> None:
+        import random
+
+        rng = random.Random(0)
+        clvs = [rng.gauss(0.01, 0.08) for _ in range(150)]  # small edge, noisy
+        one = clv_t_test(self.strat(clvs), trials=1)
+        many = clv_t_test(self.strat(clvs), trials=20)
+        assert one.p_value == many.p_value
+        assert many.alpha == pytest.approx(0.05 / 20)
+        assert one.mean is not None
+        assert one.mean > 0
+        assert many.p_value > many.alpha  # not significant once 20 trials are accounted for
+
+    def test_strong_edge_passes_even_with_trials(self) -> None:
+        import random
+
+        rng = random.Random(1)
+        clvs = [rng.gauss(0.03, 0.05) for _ in range(300)]
+        res = clv_t_test(self.strat(clvs), trials=20)
+        assert res.p_value < res.alpha
+
+    def test_edge_cases(self) -> None:
+        assert clv_t_test(self.strat([0.1, 0.2])).p_value == 1.0
+        assert clv_t_test(self.strat([0.02] * 5)).p_value == 0.0
+        assert clv_t_test(self.strat([-0.02] * 5)).p_value == 1.0
+        with pytest.raises(ValueError, match="trials"):
+            clv_t_test(self.strat([0.1]), trials=0)
+
+    def test_gate_records_the_test(self) -> None:
+        g = evaluate_gate(
+            "m",
+            reports({1: 1.0, 2: 1.0}, {1: 1.05, 2: 1.05}),
+            strategy(120, "0.10", 0.02),
+            strategy(120, "0.01", -0.01),
+            trials=7,
+        )
+        assert g.checks["clv_significant"]
+        assert g.details["clv_t_test"]["trials"] == 7

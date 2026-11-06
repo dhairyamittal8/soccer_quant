@@ -11,6 +11,9 @@ Required checks (all must pass):
   A small sample is a fail, not a pass.
 - `positive_clv`: mean CLV against the Pinnacle no-vig close is > 0. Prices
   that beat the close are the most reliable early signal of real edge.
+- `clv_significant`: that mean is significantly > 0 (one-sided t-test) at
+  `alpha / trials`, with Bonferroni correction for every strategy tested in
+  the same run. Testing many strategies must not manufacture a winner.
 - `beats_naive_betting_roi`: replay ROI above the `favourite_flat` baseline.
 
 Informational only: `beats_market_log_loss`. Beating Pinnacle's own
@@ -22,10 +25,13 @@ rather than required.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from scipy.stats import t as student_t
 
 from soccer_quant.arbforge.backtest.replay import StrategyResult
 from soccer_quant.arbforge.db import to_iso
@@ -36,8 +42,41 @@ REQUIRED_CHECKS = (
     "beats_constant_majority_folds",
     "enough_bets",
     "positive_clv",
+    "clv_significant",
     "beats_naive_betting_roi",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ClvTest:
+    n: int
+    mean: float | None
+    t: float | None
+    p_value: float
+    alpha: float
+    """Bonferroni-adjusted threshold: `alpha / trials`."""
+
+
+def clv_t_test(strategy: StrategyResult, *, trials: int = 1, alpha: float = 0.05) -> ClvTest:
+    """One-sided t-test that mean per-bet CLV > 0, against a Bonferroni-
+    adjusted threshold. Every strategy evaluated in the same backtest run is
+    a trial, so testing more strategies makes passing harder: one of ten
+    strategies clearing p < 0.05 by luck is expected
+    (`ml4t-backtest-overfitting` skill)."""
+    if trials < 1:
+        raise ValueError("trials must be >= 1")
+    values = [b.clv for b in strategy.bets if b.clv is not None]
+    adjusted = alpha / trials
+    n = len(values)
+    if n < 3:
+        return ClvTest(n, None, None, 1.0, adjusted)
+    mean = sum(values) / n
+    var = sum((v - mean) ** 2 for v in values) / (n - 1)
+    if var == 0:
+        return ClvTest(n, mean, None, 0.0 if mean > 0 else 1.0, adjusted)
+    t = mean / math.sqrt(var / n)
+    p_value = float(student_t.sf(t, df=n - 1))
+    return ClvTest(n, mean, t, p_value, adjusted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,11 +95,14 @@ def evaluate_gate(
     *,
     min_bets: int = 100,
     synthetic: bool = False,
+    trials: int = 1,
+    alpha: float = 0.05,
 ) -> GateResult:
     """`model` must be a key in `reports`. The constant and market baselines
     are read from `reports` too, when present."""
     mine = reports[model]
     const = reports["constant"]
+    clv_test = clv_t_test(strategy, trials=trials, alpha=alpha)
     folds = sorted(set(mine.by_fold) & set(const.by_fold))
     fold_wins = sum(mine.by_fold[f].log_loss < const.by_fold[f].log_loss for f in folds)
     checks = {
@@ -68,6 +110,7 @@ def evaluate_gate(
         "beats_constant_majority_folds": bool(folds) and fold_wins * 2 > len(folds),
         "enough_bets": strategy.n_bets >= min_bets,
         "positive_clv": (strategy.avg_clv or 0.0) > 0.0,
+        "clv_significant": clv_test.p_value < clv_test.alpha,
         "beats_naive_betting_roi": (
             strategy.roi is not None and (baseline.roi is None or strategy.roi > baseline.roi)
         ),
@@ -90,6 +133,14 @@ def evaluate_gate(
         "betting": strategy.summary(),
         "baseline_betting": baseline.summary(),
         "min_bets": min_bets,
+        "clv_t_test": {
+            "n": clv_test.n,
+            "mean": clv_test.mean,
+            "t": clv_test.t,
+            "p_value": clv_test.p_value,
+            "alpha": clv_test.alpha,
+            "trials": trials,
+        },
     }
     passed = all(checks[c] for c in REQUIRED_CHECKS) and not synthetic
     return GateResult(model=model, passed=passed, checks=checks, details=details)

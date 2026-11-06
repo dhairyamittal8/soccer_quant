@@ -98,17 +98,24 @@ def run_backtest(
     baseline = replay_favourite_flat(test_matches, settings)
     strategies: dict[str, StrategyResult] = {}
     gates: dict[str, GateResult] = {}
+    trials = (len(models) + 1) + (len(totals_models) + 1 if totals_models else 0)
     for model in [*models, CONSENSUS_EV]:
         prob_key = "market" if model == CONSENSUS_EV else model
         strategies[model] = replay_strategy(model, test_matches, source(prob_key), settings)
         gate = evaluate_gate(
-            prob_key, reports, strategies[model], baseline, min_bets=min_bets, synthetic=synthetic
+            prob_key,
+            reports,
+            strategies[model],
+            baseline,
+            min_bets=min_bets,
+            synthetic=synthetic,
+            trials=trials,
         )
         gates[model] = GateResult(
             model=model, passed=gate.passed, checks=gate.checks, details=gate.details
         )
     totals_reports, totals_strategies, totals_baseline = _run_totals(
-        matches, settings, totals_models, min_train_seasons, min_bets, synthetic, gates
+        matches, settings, totals_models, min_train_seasons, min_bets, synthetic, gates, trials
     )
     return BacktestReport(
         totals_reports=totals_reports,
@@ -132,6 +139,7 @@ def _run_totals(
     min_bets: int,
     synthetic: bool,
     gates: dict[str, GateResult],
+    trials: int,
 ) -> tuple[dict[str, ModelReport], dict[str, StrategyResult], StrategyResult | None]:
     """Over/Under 2.5 walk-forward, replay, and gate. Gate names are prefixed
     `totals_`, so `consensus_ev` (1X2) and `totals_consensus_ev` are distinct."""
@@ -153,7 +161,13 @@ def _run_totals(
         name = f"totals_{model}"
         strategies[name] = totals.replay_totals(name, result, key, settings)
         g = evaluate_gate(
-            key, reports, strategies[name], baseline, min_bets=min_bets, synthetic=synthetic
+            key,
+            reports,
+            strategies[name],
+            baseline,
+            min_bets=min_bets,
+            synthetic=synthetic,
+            trials=trials,
         )
         gates[name] = GateResult(model=name, passed=g.passed, checks=g.checks, details=g.details)
     return reports, strategies, baseline
