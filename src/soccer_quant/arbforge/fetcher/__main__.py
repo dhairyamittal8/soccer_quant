@@ -1,10 +1,12 @@
-"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores,events,plan,due}`.
+"""CLI: `python -m soccer_quant.arbforge.fetcher {cost,odds,scores,events,plan,due,record}`.
 
 - `cost`: print the estimated credits per odds sweep. Makes no network call.
 - `odds`: run one odds sweep into the SQLite store.
 - `scores`: fetch recent final scores, used to settle the paper ledger.
 - `events`: refresh kickoff times from the **free** events endpoint (no credits).
 - `plan`: show the credit-aware fetch schedule (closing sweeps first).
+- `record`: save a real odds response per sport as a test fixture, checked
+  against the response contract (`fetcher.contract`).
 - `due`: run the planned fetches that are due now. Point cron at this
   every ~5 minutes: `*/5 * * * * uv run python -m soccer_quant.arbforge.fetcher due`.
 
@@ -16,13 +18,16 @@ spends credits only on planned, budgeted fetches, each run once.
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
+from pathlib import Path
 
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import connect, utc_now
+from soccer_quant.arbforge.fetcher.contract import check_odds
 from soccer_quant.arbforge.fetcher.normalize import normalize_events
 from soccer_quant.arbforge.fetcher.odds_api import PROVIDER_ID, OddsApiClient
 from soccer_quant.arbforge.fetcher.planner import (
@@ -104,9 +109,42 @@ def _due(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSett
     return 0
 
 
+def _record(client: OddsApiClient, settings: ArbForgeSettings, out_dir: Path) -> int:
+    """Save one real odds response per sport as a test fixture and check it
+    against the contract. The payload never contains the API key (it only
+    travels in the request URL), but it is checked anyway before writing."""
+    key = settings.odds_api_key.get_secret_value()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    status = 0
+    for sport in settings.sports:
+        result = client.get_odds(sport, markets=settings.markets, bookmakers=settings.all_books)
+        text = json.dumps(result.payload, indent=1)
+        if key and key in text:
+            print(f"{sport}: REFUSED to write: payload contains the API key", file=sys.stderr)
+            return 2
+        problems = check_odds(result.payload)
+        path = out_dir / f"recorded_odds_{sport}.json"
+        path.write_text(text + "\n")
+        print(
+            f"{sport}: wrote {path} events={len(result.payload)} contract_problems={len(problems)}"
+        )
+        for p in problems[:20]:
+            print(f"  contract: {p}", file=sys.stderr)
+        status = status or (1 if problems else 0)
+    return status
+
+
 def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arbforge-fetch", description=__doc__)
-    parser.add_argument("command", choices=["cost", "odds", "scores", "events", "plan", "due"])
+    parser.add_argument(
+        "command", choices=["cost", "odds", "scores", "events", "plan", "due", "record"]
+    )
+    parser.add_argument(
+        "--fixture-dir",
+        type=Path,
+        default=Path("tests/fixtures/arbforge/odds_api"),
+        help="record: where to save the response payload",
+    )
     args = parser.parse_args(argv)
     settings: ArbForgeSettings = load_settings().arbforge
 
@@ -138,6 +176,8 @@ def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -
             return _events(client, conn, settings)
         if args.command == "due":
             return _due(client, conn, settings)
+        if args.command == "record":
+            return _record(client, settings, args.fixture_dir)
         sweep = odds_sweep if args.command == "odds" else scores_sweep
         report = sweep(client, conn, settings)
     finally:
