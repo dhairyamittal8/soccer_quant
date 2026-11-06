@@ -128,6 +128,23 @@ class TestServer:
             urllib.request.urlopen(req)
         assert info.value.code == 405
 
+    @pytest.mark.parametrize("host", ["attacker.example", "attacker.example:{port}", ""])
+    def test_dns_rebinding_host_refused(self, server: str, host: str) -> None:
+        port = server.rsplit(":", 1)[1]
+        for path in ("/", "/api/state"):
+            req = urllib.request.Request(server + path)
+            req.add_unredirected_header("Host", host.format(port=port))
+            with pytest.raises(urllib.error.HTTPError) as info:
+                urllib.request.urlopen(req)
+            assert info.value.code == 403
+
+    def test_localhost_host_allowed(self, server: str) -> None:
+        port = server.rsplit(":", 1)[1]
+        req = urllib.request.Request(server + "/api/state")
+        req.add_unredirected_header("Host", f"localhost:{port}")
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+
     def test_refuses_non_loopback_host(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="loopback"):
             make_server(ArbForgeSettings(db_path=tmp_path / "x.sqlite3"), host="0.0.0.0")

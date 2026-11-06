@@ -57,7 +57,17 @@ def make_handler(
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_ok(self) -> bool:
+            """DNS-rebinding guard: a hostile page that resolves its own name to
+            127.0.0.1 sends its own Host header. Serve loopback names only."""
+            port = self.server.server_address[1]
+            host = (self.headers.get("Host") or "").strip().lower()
+            return host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
         def do_GET(self) -> None:
+            if not self._host_ok():
+                self._send(HTTPStatus.FORBIDDEN, b"loopback host names only", "text/plain")
+                return
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
