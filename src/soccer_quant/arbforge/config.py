@@ -74,6 +74,10 @@ class ArbForgeSettings(BaseModel):
     already open in the ledger), as a fraction of bankroll. Same-fixture
     bets are one pool of risk (`risk.gate.FixtureCorrelationLimit`'s rule).
     Arbs are hedged and excluded."""
+    max_open_fraction: float = Field(default=0.50, gt=0.0, le=1.0)
+    """Cap on total open (unsettled) +EV stake across all fixtures at once, as
+    a fraction of bankroll. A whole Saturday of simultaneous bets can't put
+    the bankroll at risk all at once."""
     arb_max_fraction: float = Field(default=0.10, gt=0.0, le=1.0)
     """Cap on the total outlay across all legs of one arb."""
     min_bet: Decimal = Field(default=Decimal("1.00"), gt=Decimal("0"))

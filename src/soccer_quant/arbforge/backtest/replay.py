@@ -24,7 +24,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from soccer_quant.arbforge.config import ArbForgeSettings
@@ -53,6 +53,8 @@ class BetRecord:
     won: bool
     pnl: Decimal
     bankroll_after: Decimal
+    sized_on: Decimal | None = None
+    """Bankroll the stake was sized against (the window's starting bankroll)."""
 
 
 @dataclass(slots=True)
@@ -181,6 +183,7 @@ def _settle(
     probability: float,
     ev: float,
     bankroll: Decimal,
+    sized_on: Decimal | None = None,
 ) -> Decimal:
     won = match.outcome_index == outcome
     pnl = stake * (price - 1) if won else -stake
@@ -202,9 +205,55 @@ def _settle(
             won=won,
             pnl=pnl,
             bankroll_after=bankroll,
+            sized_on=sized_on,
         )
     )
     return bankroll
+
+
+CONCURRENCY_WINDOW = timedelta(hours=2)
+"""Matches kicking off within this long of a window's first kickoff are
+in play together: sized on the same bankroll and settled together."""
+
+
+def concurrency_windows[
+    T
+](
+    items: Sequence[T], kickoff: Callable[[T], datetime], width: timedelta = CONCURRENCY_WINDOW
+) -> list[list[T]]:
+    """Chronological groups of items whose kickoffs overlap in play (stable:
+    items with equal kickoffs keep their input order)."""
+    out: list[list[T]] = []
+    start: datetime | None = None
+    for item in sorted(items, key=kickoff):
+        k = kickoff(item)
+        if start is None or k - start >= width:
+            out.append([])
+            start = k
+        out[-1].append(item)
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    match: HistoricalMatch
+    outcome: int
+    price: Decimal
+    book: str
+    stake: Decimal
+    probability: float
+    ev: float
+
+
+def _within_room(
+    stake: Decimal, start: Decimal, open_stake: Decimal, settings: ArbForgeSettings
+) -> Decimal:
+    """Open stakes in a window never exceed `max_open_fraction` of the
+    bankroll they were sized on."""
+    cap = Decimal(str(settings.max_open_fraction)) * start
+    room = floor_to_step(cap - open_stake, settings.stake_step)
+    allowed = min(stake, room)
+    return allowed if allowed >= settings.min_bet else Decimal(0)
 
 
 def replay_strategy(
@@ -213,40 +262,59 @@ def replay_strategy(
     probabilities: Callable[[HistoricalMatch], Probs | None],
     settings: ArbForgeSettings,
 ) -> StrategyResult:
+    """Bets in one concurrency window are sized on the bankroll at the window
+    start (total open stake <= that bankroll) and settled together. No bet is
+    ever sized on the result of a match still in play."""
     result = StrategyResult(name=name, starting_bankroll=settings.bankroll)
     bankroll = settings.bankroll
-    for match in sorted(matches, key=lambda m: (m.kickoff, m.match_id)):
+    ordered = sorted(matches, key=lambda m: (m.kickoff, m.match_id))
+    for window in concurrency_windows(ordered, lambda m: m.kickoff):
         if bankroll < settings.min_bet:
             result.ruined = True
             break
-        probs = probabilities(match)
-        best = best_soft_prices(match)
-        if probs is None or any(b is None for b in best):
-            continue
-        candidates = []
-        for i, offer in enumerate(best):
-            assert offer is not None
-            price, book = offer
-            candidates.append((probs[i] * float(price) - 1.0, i, price, book))
-        ev, outcome, price, book = max(candidates)
-        if ev < settings.min_ev:
-            continue
-        book_triple = match.pre_1x2[book]
-        market_p = shin_devig(book_triple)[outcome]
-        evaluation = ExpectedValue(
-            model_probability=probs[outcome],
-            market_probability=market_p,
-            price=price,
-            expected_value=ev,
-            edge=probs[outcome] - market_p,
-        )
-        decision = size_ev_bet(evaluation, settings, bankroll=bankroll)
-        if decision.stake <= 0:
-            result.flagged_zero_stake += 1
-            continue
-        bankroll = _settle(
-            result, match, outcome, price, book, decision.stake, probs[outcome], ev, bankroll
-        )
+        start, open_stake, pending = bankroll, Decimal(0), []
+        for match in window:
+            probs = probabilities(match)
+            best = best_soft_prices(match)
+            if probs is None or any(b is None for b in best):
+                continue
+            candidates = []
+            for i, offer in enumerate(best):
+                assert offer is not None
+                price, book = offer
+                candidates.append((probs[i] * float(price) - 1.0, i, price, book))
+            ev, outcome, price, book = max(candidates)
+            if ev < settings.min_ev:
+                continue
+            market_p = shin_devig(match.pre_1x2[book])[outcome]
+            evaluation = ExpectedValue(
+                model_probability=probs[outcome],
+                market_probability=market_p,
+                price=price,
+                expected_value=ev,
+                edge=probs[outcome] - market_p,
+            )
+            stake = _within_room(
+                size_ev_bet(evaluation, settings, bankroll=start).stake, start, open_stake, settings
+            )
+            if stake <= 0:
+                result.flagged_zero_stake += 1
+                continue
+            open_stake += stake
+            pending.append(_Pending(match, outcome, price, book, stake, probs[outcome], ev))
+        for p in pending:
+            bankroll = _settle(
+                result,
+                p.match,
+                p.outcome,
+                p.price,
+                p.book,
+                p.stake,
+                p.probability,
+                p.ev,
+                bankroll,
+                start,
+            )
     return result
 
 
@@ -256,34 +324,55 @@ def replay_favourite_flat(
     *,
     flat_fraction: Decimal = Decimal("0.01"),
 ) -> StrategyResult:
-    """Naive baseline: back the Pinnacle favourite at the best soft price,
-    with a flat stake of 1% of the current bankroll (floored at the min bet)."""
+    """Naive baseline: back the Pinnacle favourite at the best soft price, with
+    a flat stake of 1% of the window's starting bankroll (at least the min bet),
+    using the same concurrency windows as `replay_strategy`."""
     result = StrategyResult(name="favourite_flat", starting_bankroll=settings.bankroll)
     bankroll = settings.bankroll
-    for match in sorted(matches, key=lambda m: (m.kickoff, m.match_id)):
+    ordered = sorted(matches, key=lambda m: (m.kickoff, m.match_id))
+    for window in concurrency_windows(ordered, lambda m: m.kickoff):
         if bankroll < settings.min_bet:
             result.ruined = True
             break
-        probs = market_probs(match)
-        best = best_soft_prices(match)
-        if probs is None or any(b is None for b in best):
-            continue
-        outcome = max(range(3), key=lambda i: probs[i])
-        offer = best[outcome]
-        assert offer is not None
-        price, book = offer
-        stake = max(floor_to_step(flat_fraction * bankroll, settings.stake_step), settings.min_bet)
-        bankroll = _settle(
-            result,
-            match,
-            outcome,
-            price,
-            book,
-            stake,
-            probs[outcome],
-            probs[outcome] * float(price) - 1,
-            bankroll,
-        )
+        start, open_stake, pending = bankroll, Decimal(0), []
+        flat = max(floor_to_step(flat_fraction * start, settings.stake_step), settings.min_bet)
+        for match in window:
+            probs = market_probs(match)
+            best = best_soft_prices(match)
+            if probs is None or any(b is None for b in best):
+                continue
+            outcome = max(range(3), key=lambda i: probs[i])
+            offer = best[outcome]
+            assert offer is not None
+            price, book = offer
+            stake = _within_room(flat, start, open_stake, settings)
+            if stake <= 0:
+                continue
+            open_stake += stake
+            pending.append(
+                _Pending(
+                    match,
+                    outcome,
+                    price,
+                    book,
+                    stake,
+                    probs[outcome],
+                    probs[outcome] * float(price) - 1,
+                )
+            )
+        for p in pending:
+            bankroll = _settle(
+                result,
+                p.match,
+                p.outcome,
+                p.price,
+                p.book,
+                p.stake,
+                p.probability,
+                p.ev,
+                bankroll,
+                start,
+            )
     return result
 
 

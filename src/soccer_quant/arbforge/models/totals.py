@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Protocol
 
-from soccer_quant.arbforge.backtest.replay import BetRecord, StrategyResult
+from soccer_quant.arbforge.backtest.replay import BetRecord, StrategyResult, concurrency_windows
 from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.models.history import SOFT_TOTALS_BOOKS, HistoricalMatch
 from soccer_quant.arbforge.models.report import Metrics, ModelReport, calibration_bins
@@ -37,7 +37,7 @@ from soccer_quant.arbforge.models.walkforward import (
     weekly_blocks,
 )
 from soccer_quant.arbforge.scanner.ev import shin_devig
-from soccer_quant.arbforge.sizing import size_ev_bet
+from soccer_quant.arbforge.sizing import floor_to_step, size_ev_bet
 from soccer_quant.models import scoreline_matrix
 from soccer_quant.pricing.expected_value import ExpectedValue
 
@@ -197,103 +197,126 @@ def best_soft_totals(m: HistoricalMatch) -> list[tuple[Decimal, str] | None]:
     return out
 
 
+def _record(
+    strat: StrategyResult,
+    m: HistoricalMatch,
+    side: int,
+    book: str,
+    price: Decimal,
+    stake: Decimal,
+    p: float,
+    ev: float,
+    bank: Decimal,
+    sized_on: Decimal,
+) -> Decimal:
+    won = went_over(m) == (side == 0)
+    pnl = stake * (price - 1) if won else -stake
+    bank += pnl
+    close = market_over(m, closing=True)
+    close_side = None if close is None else (close if side == 0 else 1 - close)
+    same_close = m.close_ou25.get(book)
+    strat.bets.append(
+        BetRecord(
+            match_id=m.match_id,
+            kickoff=m.kickoff,
+            outcome=side,
+            book=book,
+            price=price,
+            stake=stake,
+            probability=p,
+            expected_value=ev,
+            clv=None if close_side is None else close_side * float(price) - 1,
+            price_clv=float(price / same_close[side] - 1) if same_close else None,
+            won=won,
+            pnl=pnl,
+            bankroll_after=bank,
+            sized_on=sized_on,
+        )
+    )
+    return bank
+
+
+def _room(
+    stake: Decimal, start: Decimal, open_stake: Decimal, settings: ArbForgeSettings
+) -> Decimal:
+    cap = Decimal(str(settings.max_open_fraction)) * start
+    allowed = min(stake, floor_to_step(cap - open_stake, settings.stake_step))
+    return allowed if allowed >= settings.min_bet else Decimal(0)
+
+
 def replay_totals(
     name: str, result: TotalsResult, model: str, settings: ArbForgeSettings
 ) -> StrategyResult:
-    """One bet per match at most (the better-EV side), sized with live rules."""
+    """One bet per match at most (the better-EV side), sized with live rules
+    within concurrency windows (see `backtest.replay.concurrency_windows`)."""
     strat = StrategyResult(name=name, starting_bankroll=settings.bankroll)
     bank = settings.bankroll
-    for row in sorted(result.rows, key=lambda r: (r.match.kickoff, r.match.match_id)):
-        m = row.match
+    rows = sorted(result.rows, key=lambda r: (r.match.kickoff, r.match.match_id))
+    for window in concurrency_windows(rows, lambda r: r.match.kickoff):
         if bank < settings.min_bet:
             strat.ruined = True
             break
-        offers = best_soft_totals(m)
-        if any(o is None for o in offers):
-            continue
-        p_over = row.p_over[model]
-        sides = [(p_over, offers[0]), (1 - p_over, offers[1])]
-        best = max(
-            ((p * float(o[0]) - 1, i, p, o) for i, (p, o) in enumerate(sides) if o is not None),
-        )
-        ev, side, p, (price, book) = best
-        if ev < settings.min_ev:
-            continue
-        market_p = shin_devig(m.pre_ou25[book])[side]
-        decision = size_ev_bet(
-            ExpectedValue(p, market_p, price, ev, p - market_p),
-            settings,
-            bankroll=bank,
-        )
-        if decision.stake <= 0:
-            strat.flagged_zero_stake += 1
-            continue
-        won = went_over(m) == (side == 0)
-        pnl = decision.stake * (price - 1) if won else -decision.stake
-        bank += pnl
-        close = market_over(m, closing=True)
-        close_side = None if close is None else (close if side == 0 else 1 - close)
-        same_close = m.close_ou25.get(book)
-        strat.bets.append(
-            BetRecord(
-                match_id=m.match_id,
-                kickoff=m.kickoff,
-                outcome=side,
-                book=book,
-                price=price,
-                stake=decision.stake,
-                probability=p,
-                expected_value=ev,
-                clv=None if close_side is None else close_side * float(price) - 1,
-                price_clv=float(price / same_close[side] - 1) if same_close else None,
-                won=won,
-                pnl=pnl,
-                bankroll_after=bank,
+        start, open_stake = bank, Decimal(0)
+        pending: list[tuple[HistoricalMatch, int, str, Decimal, Decimal, float, float]] = []
+        for row in window:
+            m = row.match
+            offers = best_soft_totals(m)
+            if any(o is None for o in offers):
+                continue
+            p_over = row.p_over[model]
+            sides = [(p_over, offers[0]), (1 - p_over, offers[1])]
+            ev, side, p, (price, book) = max(
+                (p * float(o[0]) - 1, i, p, o) for i, (p, o) in enumerate(sides) if o is not None
             )
-        )
+            if ev < settings.min_ev:
+                continue
+            market_p = shin_devig(m.pre_ou25[book])[side]
+            stake = _room(
+                size_ev_bet(
+                    ExpectedValue(p, market_p, price, ev, p - market_p), settings, bankroll=start
+                ).stake,
+                start,
+                open_stake,
+                settings,
+            )
+            if stake <= 0:
+                strat.flagged_zero_stake += 1
+                continue
+            open_stake += stake
+            pending.append((m, side, book, price, stake, p, ev))
+        for m, side, book, price, stake, p, ev in pending:
+            bank = _record(strat, m, side, book, price, stake, p, ev, bank, start)
     return strat
 
 
 def replay_totals_naive(result: TotalsResult, settings: ArbForgeSettings) -> StrategyResult:
-    """Naive baseline: flat 1% on the side Pinnacle favours, at the best soft price."""
-    from soccer_quant.arbforge.sizing import floor_to_step
-
+    """Naive baseline: flat 1% on the side Pinnacle favours, at the best soft
+    price, within the same concurrency windows."""
     strat = StrategyResult(name="totals_favourite_flat", starting_bankroll=settings.bankroll)
     bank = settings.bankroll
-    for row in sorted(result.rows, key=lambda r: (r.match.kickoff, r.match.match_id)):
-        m = row.match
+    rows = sorted(result.rows, key=lambda r: (r.match.kickoff, r.match.match_id))
+    for window in concurrency_windows(rows, lambda r: r.match.kickoff):
         if bank < settings.min_bet:
             strat.ruined = True
             break
-        offers = best_soft_totals(m)
-        p_over = market_over(m)
-        if p_over is None or any(o is None for o in offers):
-            continue
-        side = 0 if p_over >= 0.5 else 1
-        offer = offers[side]
-        assert offer is not None
-        price, book = offer
-        stake = max(floor_to_step(Decimal("0.01") * bank, settings.stake_step), settings.min_bet)
-        won = went_over(m) == (side == 0)
-        pnl = stake * (price - 1) if won else -stake
-        bank += pnl
-        close = market_over(m, closing=True)
-        close_side = None if close is None else (close if side == 0 else 1 - close)
-        strat.bets.append(
-            BetRecord(
-                m.match_id,
-                m.kickoff,
-                side,
-                book,
-                price,
-                stake,
-                p_over if side == 0 else 1 - p_over,
-                0.0,
-                None if close_side is None else close_side * float(price) - 1,
-                None,
-                won,
-                pnl,
-                bank,
-            )
-        )
+        start, open_stake = bank, Decimal(0)
+        flat = max(floor_to_step(Decimal("0.01") * start, settings.stake_step), settings.min_bet)
+        pending: list[tuple[HistoricalMatch, int, str, Decimal, Decimal, float]] = []
+        for row in window:
+            m = row.match
+            offers = best_soft_totals(m)
+            p_over = market_over(m)
+            if p_over is None or any(o is None for o in offers):
+                continue
+            side = 0 if p_over >= 0.5 else 1
+            offer = offers[side]
+            assert offer is not None
+            price, book = offer
+            stake = _room(flat, start, open_stake, settings)
+            if stake <= 0:
+                continue
+            open_stake += stake
+            pending.append((m, side, book, price, stake, p_over if side == 0 else 1 - p_over))
+        for m, side, book, price, stake, p in pending:
+            bank = _record(strat, m, side, book, price, stake, p, 0.0, bank, start)
     return strat

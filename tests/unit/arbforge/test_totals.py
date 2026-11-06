@@ -90,7 +90,8 @@ def test_walk_forward_metrics_and_replay(matches: list[HistoricalMatch]) -> None
     assert math.isnan(reports["market"].pooled.rps)
     strat = replay_totals("t", result, "dixon_coles", S)
     for b in strat.bets:
-        assert b.stake <= Decimal("0.05") * (b.bankroll_after - b.pnl)
+        assert b.sized_on is not None
+        assert b.stake <= Decimal("0.05") * b.sized_on
         assert b.book in ("b365", "max")
     naive = replay_totals_naive(result, S)
     assert naive.n_bets == len(result.rows)

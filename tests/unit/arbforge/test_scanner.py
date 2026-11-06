@@ -208,7 +208,7 @@ class TestFixtureExposure:
         capped = scan(conn, ArbForgeSettings(max_fixture_fraction=0.04), now=NOW)
         assert sum(b.sizing.stake for b in capped.ev_bets) <= Decimal("4")
         assert capped.ev_bets[0].sizing.stake == uncapped.ev_bets[0].sizing.stake  # best EV first
-        assert any("fixture cap" in b.sizing.reason for b in capped.ev_bets)
+        assert any("exposure cap" in b.sizing.reason for b in capped.ev_bets)
 
     def test_logged_bet_is_not_double_counted(self, conn: sqlite3.Connection) -> None:
         from soccer_quant.arbforge.paper import log_scan
@@ -377,3 +377,15 @@ class TestReviewRegressions:
         result = scan(conn, S, now=NOW)
         assert result.ev_bets
         assert all(b.sizing.stake <= Decimal("3.00") for b in result.ev_bets)  # 5% of 60
+
+
+def test_global_open_exposure_cap(conn: sqlite3.Connection) -> None:
+    settings = ArbForgeSettings(max_open_fraction=0.06, max_fixture_fraction=1.0)  # $6 total
+    for i in range(3):
+        add_event(conn, f"g{i}")
+        add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"), eid=f"g{i}")
+        add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"), eid=f"g{i}")
+    result = scan(conn, settings, now=NOW)
+    assert len([b for b in result.ev_bets if b.event.event_id.startswith("g")]) == 3
+    assert sum(b.sizing.stake for b in result.ev_bets) <= Decimal("6")
+    assert any("exposure cap" in b.sizing.reason for b in result.ev_bets)

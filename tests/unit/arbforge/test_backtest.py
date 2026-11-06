@@ -99,7 +99,9 @@ class TestReplay:
 
     def test_ruin_stops_betting(self) -> None:
         # Full Kelly, no cap: f* = (0.9*2.5-1)/1.5 = 0.83 -> $1.66 -> floored $1.50.
-        settings = ArbForgeSettings(bankroll=D("2.00"), max_bet_fraction=1.0, kelly_fraction=1.0)
+        settings = ArbForgeSettings(
+            bankroll=D("2.00"), max_bet_fraction=1.0, kelly_fraction=1.0, max_open_fraction=1.0
+        )
         ms = [hm(i, 0, 2) for i in range(5)]
         r = replay_strategy("x", ms, lambda _: (0.9, 0.05, 0.05), settings)
         assert r.ruined
@@ -124,7 +126,8 @@ class TestReplay:
         assert r.n_bets == 3
         assert all(b.outcome == 0 and b.stake == D("1.00") for b in r.bets)
         ruined = replay_favourite_flat(
-            [hm(i, 0, 1) for i in range(3)], ArbForgeSettings(bankroll=D("1.00"))
+            [hm(i, 0, 1) for i in range(3)],
+            ArbForgeSettings(bankroll=D("1.00"), max_open_fraction=1.0),
         )
         assert ruined.ruined
 
@@ -254,7 +257,8 @@ class TestRunBacktest:
         assert report.arbs.matches == len(report.walk_forward.rows)
         for s in [*report.strategies.values(), *report.totals_strategies.values()]:
             for b in s.bets:  # 5% of the bankroll *before* this bet
-                assert b.stake <= Decimal("0.05") * (b.bankroll_after - b.pnl)
+                assert b.sized_on is not None
+                assert b.stake <= Decimal("0.05") * b.sized_on
 
 
 class TestCli:
@@ -414,3 +418,26 @@ def test_book_softness() -> None:
     assert ranking[0].positive_share > ranking[1].positive_share
     assert all(b.prices == 3 for b in ranking)
     assert book_softness([dataclasses.replace(m, close_1x2={})]) == []
+
+
+def test_simultaneous_kickoffs_are_sized_together() -> None:
+    """Review #5: 40 matches at the same kickoff are sized on the same starting
+    bankroll, total open stake never exceeds it, and none is sized on another's result."""
+    ms = [dataclasses.replace(hm(0, 0, 1), home=f"H{i}", away=f"A{i}") for i in range(40)]
+    r = replay_strategy("x", ms, lambda _: (0.50, 0.25, 0.25), S)
+    assert r.n_bets > 0
+    assert {b.sized_on for b in r.bets} == {S.bankroll}
+    cap = D(str(S.max_open_fraction)) * S.bankroll
+    assert sum(b.stake for b in r.bets) <= cap
+    assert all(b.stake == r.bets[0].stake for b in r.bets[:5])  # not resized after losses
+    flat = replay_favourite_flat(ms, S)
+    assert sum(b.stake for b in flat.bets) <= cap
+
+
+def test_concurrency_windows() -> None:
+    from soccer_quant.arbforge.backtest.replay import concurrency_windows
+
+    times = [T0, T0 + timedelta(minutes=30), T0 + timedelta(hours=3), T0 + timedelta(hours=4)]
+    groups = concurrency_windows(times, lambda t: t)
+    assert [len(g) for g in groups] == [2, 2]
+    assert concurrency_windows([], lambda t: t) == []

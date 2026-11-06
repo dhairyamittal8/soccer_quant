@@ -26,7 +26,7 @@ from soccer_quant.arbforge.scanner.ev import (
     shin_devig,
 )
 from soccer_quant.arbforge.scanner.movement import SharpMove, SteamTag, sharp_moves, tag_ev_bets
-from soccer_quant.arbforge.sizing import apply_fixture_cap
+from soccer_quant.arbforge.sizing import apply_fixture_cap, floor_to_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,14 +117,24 @@ def _cap_fixture_exposure(
         open_exposure=exposure,
         settings=settings,
     )
+    # Global cap on total open +EV stake across all fixtures (EV order).
+    total_room = Decimal(str(settings.max_open_fraction)) * settings.bankroll - sum(
+        exposure.values(), Decimal(0)
+    )
+    for k, stake in enumerate(capped):
+        allowed = floor_to_step(min(stake, max(total_room, Decimal(0))), settings.stake_step)
+        if allowed < settings.min_bet:
+            allowed = Decimal(0)
+        total_room -= allowed
+        capped[k] = allowed
     for i, stake in zip(new, capped, strict=True):
         b = bets[i]
         if stake == b.sizing.stake:
             continue
         reason = (
-            "dropped by fixture cap"
+            "dropped by exposure cap"
             if stake == 0
-            else f"shrunk by fixture cap from {b.sizing.stake}"
+            else f"shrunk by exposure cap from {b.sizing.stake}"
         )
         out[i] = replace(b, sizing=replace(b.sizing, stake=stake, reason=reason))
     return out
