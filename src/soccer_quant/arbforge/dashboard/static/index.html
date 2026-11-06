@@ -192,6 +192,8 @@ function render(s) {
     {label: "EV", num: true, get: r => pct(r.ev, 1), tone: r => tone(r.ev)},
     {label: "Stake", num: true, get: r => r.stake > 0 ? money(r.stake) : "-"},
     {label: "Consensus", get: r => r.source},
+    {label: "Sharp move", num: true, get: r => r.steam ? pct(r.steam.delta, 1) + (r.steam.stale ? " stale" : "") : "-",
+     tone: r => r.steam && r.steam.stale ? "pos" : ""},
     {label: "Note", get: r => r.stake > 0 ? (s.ev_trusted ? "" : tag("untrusted", "bad")) : r.reason},
   ], s.ev_bets, "No +EV prices above the threshold right now."));
 

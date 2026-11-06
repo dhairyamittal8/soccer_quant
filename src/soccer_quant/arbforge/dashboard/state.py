@@ -126,8 +126,13 @@ def build_state(
                 "source": b.consensus_source,
                 "stake": float(b.sizing.stake),
                 "reason": b.sizing.reason,
+                "steam": (
+                    None
+                    if (tag := result.steam.get(i)) is None
+                    else {"delta": tag.move.delta, "stale": tag.stale}
+                ),
             }
-            for b in result.ev_bets
+            for i, b in enumerate(result.ev_bets)
         ],
         "ledger": {
             "flagged": summary.flagged,

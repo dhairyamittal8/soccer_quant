@@ -131,7 +131,14 @@ def log_scan(conn: sqlite3.Connection, result: ScanResult, *, ev_trusted: bool) 
                     reason=f"arb margin {arb.margin:.4%}; {arb.sizing.reason}",
                 )
                 new, dup = (new + 1, dup) if inserted else (new, dup + 1)
-        for bet in result.ev_bets:
+        for i, bet in enumerate(result.ev_bets):
+            tag = result.steam.get(i)
+            steam = (
+                ""
+                if tag is None
+                else f"; sharp moved {tag.move.delta:+.1%}"
+                + (" (stale soft line)" if tag.stale else "")
+            )
             group_id = (
                 f"ev:{bet.event.event_id}:{bet.market}:{bet.point}:{bet.bookmaker}:"
                 f"{bet.outcome}:{bet.price}"
@@ -153,7 +160,7 @@ def log_scan(conn: sqlite3.Connection, result: ScanResult, *, ev_trusted: bool) 
                 source=bet.consensus_source,
                 trusted=ev_trusted,
                 reason=f"EV {bet.expected_value:.2%} vs {bet.consensus_source}; "
-                f"{bet.sizing.reason}",
+                f"{bet.sizing.reason}{steam}",
             )
             new, dup = (new + 1, dup) if inserted else (new, dup + 1)
     return LogReport(new_bets=new, duplicates=dup)
