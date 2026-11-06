@@ -115,6 +115,14 @@ def render(
                 f"model={ra.model_true_ruin:.1%} market={_f(ra.market_true_ruin, True)}  "
                 f"median bankroll model={ra.model_true_median:.2f} market={market_median}"
             )
+    if report.softness:
+        lines.append("")
+        lines.append("Book softness vs Pinnacle no-vig close (1X2, test folds)")
+        for b in report.softness:
+            lines.append(
+                f"  {b.book:<8} prices={b.prices:<6} +EV share={b.positive_share:>6.1%} "
+                f"mean EV at close={b.mean_ev_at_close:>+7.2%}"
+            )
     a = report.arbs
     lines.append("")
     lines.append(

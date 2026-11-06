@@ -390,8 +390,8 @@ class SegmentStats:
     avg_clv: float | None
 
 
-def _segments(kind: str, source: str, reason: str) -> list[str]:
-    out = [f"kind:{kind}"]
+def _segments(kind: str, source: str, reason: str, book: str) -> list[str]:
+    out = [f"kind:{kind}", f"book:{book}"]
     if kind == "ev":
         out.append(f"source:{source.split('(')[0]}")
         if "stale soft line" in reason:
@@ -407,7 +407,7 @@ def attribution(conn: sqlite3.Connection) -> list[SegmentStats]:
     """Ledger performance per segment (kind, consensus source, steam tag), so
     you can see which kind of flag actually makes money and beats the close."""
     rows = conn.execute(
-        """SELECT b.kind, b.probability_source, b.reason, b.price, b.stake,
+        """SELECT b.kind, b.probability_source, b.reason, b.bookmaker, b.price, b.stake,
                   c.closing_price, s.pnl
            FROM paper_bets b
            LEFT JOIN bet_closing_lines c ON c.bet_id = b.bet_id
@@ -415,7 +415,7 @@ def attribution(conn: sqlite3.Connection) -> list[SegmentStats]:
     ).fetchall()
     acc: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
-        for seg in _segments(r["kind"], r["probability_source"], r["reason"]):
+        for seg in _segments(r["kind"], r["probability_source"], r["reason"], r["bookmaker"]):
             acc.setdefault(seg, []).append(r)
     out: list[SegmentStats] = []
     for seg, members in sorted(acc.items()):

@@ -311,3 +311,40 @@ def historical_arbs(matches: Sequence[HistoricalMatch], settings: ArbForgeSettin
             alive += int(sizing.alive)
             best = max(best or 0.0, sizing.theoretical_margin)
     return ArbScan(matches=len(matches), arbs=arbs, alive_after_rounding=alive, best_margin=best)
+
+
+@dataclass(frozen=True, slots=True)
+class BookSoftness:
+    book: str
+    prices: int
+    mean_ev_at_close: float
+    """Mean of `p_close * price - 1` over every 1X2 price the book posted
+    (the margin a bettor pays on average, judged by the sharp close)."""
+    positive_share: float
+    """Share of its prices that were +EV against the Pinnacle no-vig close."""
+
+
+def book_softness(matches: Sequence[HistoricalMatch]) -> list[BookSoftness]:
+    """Rank soft books by how often their pre-closing prices beat the
+    Pinnacle no-vig close: where edges actually come from."""
+    acc: dict[str, list[float]] = {}
+    for m in matches:
+        close = market_probs(m, closing=True)
+        if close is None:
+            continue
+        for book, triple in m.pre_1x2.items():
+            if book not in SOFT_BOOKS:
+                continue
+            for i in range(3):
+                acc.setdefault(book, []).append(close[i] * float(triple[i]) - 1.0)
+    out = [
+        BookSoftness(
+            book=book,
+            prices=len(vals),
+            mean_ev_at_close=sum(vals) / len(vals),
+            positive_share=sum(v > 0 for v in vals) / len(vals),
+        )
+        for book, vals in acc.items()
+        if vals
+    ]
+    return sorted(out, key=lambda b: b.positive_share, reverse=True)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -400,3 +401,16 @@ class TestSlippageAndRuin:
         ra = ruin_analysis(bets, S, simulations=10)
         assert ra is not None
         assert ra.market_true_ruin is None
+
+
+def test_book_softness() -> None:
+    from soccer_quant.arbforge.backtest import book_softness
+
+    # b365 posts Home 2.50 vs a ~2.27 fair close: +EV on Home; bw is tight.
+    m = hm(0, 1, 0)
+    m2 = dataclasses.replace(m, pre_1x2={**m.pre_1x2, "bw": (D("2.10"), D("3.20"), D("3.10"))})
+    ranking = book_softness([m2])
+    assert [b.book for b in ranking] == ["b365", "bw"]
+    assert ranking[0].positive_share > ranking[1].positive_share
+    assert all(b.prices == 3 for b in ranking)
+    assert book_softness([dataclasses.replace(m, close_1x2={})]) == []

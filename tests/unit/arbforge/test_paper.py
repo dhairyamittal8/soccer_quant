@@ -157,7 +157,9 @@ def test_attribution_segments(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO results VALUES ('e1', 1, 0, ?)", (db.to_iso(KICKOFF),))
     settle_bets(conn, now=KICKOFF + timedelta(hours=3))
     segs = {s.segment: s for s in attribution(conn)}
-    assert {"kind:arb", "kind:ev", "source:sharp:pinnacle", "steam:none"} <= set(segs)
+    assert {"kind:arb", "kind:ev", "source:sharp:pinnacle", "steam:none", "book:fanduel"} <= set(
+        segs
+    )
     total = segs["kind:arb"].flagged + segs["kind:ev"].flagged
     assert total == conn.execute("SELECT COUNT(*) FROM paper_bets").fetchone()[0]
     ev = segs["kind:ev"]

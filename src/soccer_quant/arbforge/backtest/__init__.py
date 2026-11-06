@@ -20,7 +20,9 @@ from soccer_quant.arbforge.backtest.gate import (
 from soccer_quant.arbforge.backtest.replay import (
     ArbScan,
     BetRecord,
+    BookSoftness,
     StrategyResult,
+    book_softness,
     historical_arbs,
     replay_favourite_flat,
     replay_strategy,
@@ -54,6 +56,7 @@ class BacktestReport:
     totals_reports: dict[str, ModelReport] = field(default_factory=dict)
     totals_strategies: dict[str, StrategyResult] = field(default_factory=dict)
     totals_baseline: StrategyResult | None = None
+    softness: list[BookSoftness] = field(default_factory=list)
 
 
 def run_backtest(
@@ -121,6 +124,7 @@ def run_backtest(
         totals_reports=totals_reports,
         totals_strategies=totals_strategies,
         totals_baseline=totals_baseline,
+        softness=book_softness(test_matches),
         walk_forward=wf,
         model_reports=reports,
         strategies=strategies,
@@ -180,8 +184,10 @@ __all__ = [
     "ArbScan",
     "BacktestReport",
     "BetRecord",
+    "BookSoftness",
     "GateResult",
     "StrategyResult",
+    "book_softness",
     "evaluate_gate",
     "historical_arbs",
     "record_gate",

@@ -23,7 +23,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 14 | Palpable-error guard: arb/EV legs far off consensus are flagged suspect (books void obvious errors) | done |
 | 15 | Backtest slippage stress (price worse by x% at placement) | done |
 | 16 | Monte Carlo risk-of-ruin of the current staking on bootstrapped paper/backtest bets | done |
-| 17 | Per-book softness ranking (where edges come from) in backtest + ledger | todo |
+| 17 | Per-book softness ranking (where edges come from) in backtest + ledger | done |
 | 18 | Nested walk-forward tuning of Elo K / home advantage | todo |
 
 ## Log
@@ -41,3 +41,4 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 16:47 UTC: #12+#13 `arbforge report` -> data/reports/YYYY-MM-DD.md with warnings (small sample, missing closes, no trusted strategy, CLV drift ALERT; exit code 2 on alert).
 - 16:50 UTC: #14 palpable guard: arb legs >30% below median implied prob and EV >25% are SUSPECT: logged untrusted with stake 0, tagged on dashboard.
 - 16:54 UTC: #15 roi@2%slip column; #16 Monte Carlo (risk.simulation) model-true vs market-true (Pinnacle close as truth): synthetic totals_poisson P(lose half) 0% if you believe the model, 65% if the market is right.
+- 16:55 UTC: #17 book softness ranking vs Pinnacle no-vig close in backtest report; book:<name> attribution segment in ledger.
