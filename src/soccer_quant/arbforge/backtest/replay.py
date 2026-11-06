@@ -103,6 +103,26 @@ class StrategyResult:
         values = [b.clv for b in self.bets if b.clv is not None]
         return sum(v > 0 for v in values) / len(values) if values else None
 
+    def roi_with_slippage(self, slippage: float) -> float | None:
+        """ROI if every bet had been filled at `price * (1 - slippage)`
+        (floored just above 1.0), with the same stakes. This is a stress test:
+        an edge that vanishes at 1-2% slippage is not a real edge."""
+        if not 0.0 <= slippage < 1.0:
+            raise ValueError("slippage must be in [0, 1)")
+        staked = self.total_staked
+        if staked <= 0:
+            return None
+        factor = Decimal(str(1.0 - slippage))
+        floor = Decimal("1.01")
+        pnl = sum(
+            (
+                b.stake * (max(b.price * factor, floor) - 1) if b.won else -b.stake
+                for b in self.bets
+            ),
+            _ZERO,
+        )
+        return float(pnl / staked)
+
     def roi_interval(
         self, *, reps: int = 2000, seed: int = 0, level: float = 0.90
     ) -> tuple[float, float] | None:
@@ -133,6 +153,7 @@ class StrategyResult:
             "pnl": str(self.pnl),
             "roi": self.roi,
             "roi_90ci": list(ci) if ci else None,
+            "roi_at_2pct_slippage": self.roi_with_slippage(0.02),
             "final_bankroll": str(self.final_bankroll),
             "max_drawdown": self.max_drawdown,
             "avg_clv": self.avg_clv,
@@ -219,7 +240,7 @@ def replay_strategy(
             expected_value=ev,
             edge=probs[outcome] - market_p,
         )
-        decision = size_ev_bet(evaluation, settings.model_copy(update={"bankroll": bankroll}))
+        decision = size_ev_bet(evaluation, settings, bankroll=bankroll)
         if decision.stake <= 0:
             result.flagged_zero_stake += 1
             continue

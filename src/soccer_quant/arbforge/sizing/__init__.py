@@ -38,14 +38,16 @@ class StakeDecision:
     reason: str
 
 
-def size_ev_bet(evaluation: ExpectedValue, settings: ArbForgeSettings) -> StakeDecision:
+def size_ev_bet(
+    evaluation: ExpectedValue, settings: ArbForgeSettings, *, bankroll: Decimal | None = None
+) -> StakeDecision:
     """Size one +EV bet: 0.25 Kelly, capped at 5% of bankroll, floored to the
-    stake step, and zeroed below the minimum bet."""
+    stake step, and zeroed below the minimum bet. `bankroll` overrides
+    `settings.bankroll` (a running bankroll in replays and simulations)."""
+    bank = settings.bankroll if bankroll is None else bankroll
     f_star = full_kelly_fraction(evaluation)
-    kelly = FractionalKelly(settings.kelly_fraction).propose_stake(
-        evaluation, bankroll=settings.bankroll
-    )
-    cap = settings.max_stake
+    kelly = FractionalKelly(settings.kelly_fraction).propose_stake(evaluation, bankroll=bank)
+    cap = Decimal(str(settings.max_bet_fraction)) * bank
     capped = kelly > cap
     stake = floor_to_step(min(kelly, cap), settings.stake_step)
     if f_star <= 0.0:

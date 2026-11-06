@@ -353,3 +353,50 @@ class TestClvSignificance:
         )
         assert g.checks["clv_significant"]
         assert g.details["clv_t_test"]["trials"] == 7
+
+
+class TestSlippageAndRuin:
+    def test_roi_with_slippage(self) -> None:
+        ms = [hm(i, 2 if i % 2 else 0, 1) for i in range(20)]
+        r = replay_strategy("x", ms, lambda _: (0.50, 0.25, 0.25), S)
+        base = r.roi_with_slippage(0.0)
+        assert base == pytest.approx(r.roi)
+        worse = r.roi_with_slippage(0.05)
+        assert worse is not None
+        assert base is not None
+        assert worse < base
+        assert StrategyResult("e", D(100)).roi_with_slippage(0.02) is None
+        with pytest.raises(ValueError, match="slippage"):
+            r.roi_with_slippage(1.0)
+
+    def test_ruin_analysis_market_vs_model(self) -> None:
+        from soccer_quant.arbforge.backtest.replay import BetRecord
+        from soccer_quant.arbforge.backtest.ruin import ruin_analysis
+
+        # Model thinks 60% at 2.0 (EV +20%); the close says 45% (clv = 0.45*2-1 = -0.10).
+        bets = [
+            BetRecord(
+                f"m{i}", T0, 0, "b365", D("2.0"), D("5"), 0.60, 0.2, -0.10, None, True, D(0), D(100)
+            )
+            for i in range(300)
+        ]
+        ra = ruin_analysis(bets, S, simulations=200, seed=1)
+        assert ra is not None
+        assert ra.market_true_median is not None
+        assert ra.model_true_median > S.bankroll > ra.market_true_median
+        assert ra.market_true_p_halved is not None
+        assert ra.market_true_p_halved > ra.model_true_p_halved
+        assert ruin_analysis([], S) is None
+
+    def test_ruin_without_clv_has_no_market_view(self) -> None:
+        from soccer_quant.arbforge.backtest.replay import BetRecord
+        from soccer_quant.arbforge.backtest.ruin import ruin_analysis
+
+        bets = [
+            BetRecord(
+                "m", T0, 0, "b365", D("2.0"), D("1"), 0.55, 0.1, None, None, True, D(0), D(100)
+            )
+        ]
+        ra = ruin_analysis(bets, S, simulations=10)
+        assert ra is not None
+        assert ra.market_true_ruin is None

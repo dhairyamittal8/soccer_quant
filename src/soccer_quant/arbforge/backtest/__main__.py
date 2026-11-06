@@ -25,6 +25,8 @@ from soccer_quant.arbforge.backtest import (
     record_gate,
     run_backtest,
 )
+from soccer_quant.arbforge.backtest.ruin import ruin_analysis
+from soccer_quant.arbforge.config import ArbForgeSettings
 from soccer_quant.arbforge.db import connect, utc_now
 from soccer_quant.arbforge.models.history import load_csvs
 from soccer_quant.arbforge.models.synthetic import write_league
@@ -47,7 +49,9 @@ def _f(value: object, pct: bool = False) -> str:
     return str(value)
 
 
-def render(report: BacktestReport) -> str:
+def render(
+    report: BacktestReport, *, settings: ArbForgeSettings | None = None, ruin_sims: int = 0
+) -> str:
     wf = report.walk_forward
     lines = []
     if report.synthetic:
@@ -64,14 +68,15 @@ def render(report: BacktestReport) -> str:
     lines.append("")
     lines.append(
         f"{'strategy':<26} {'bets':>5} {'0-stake':>7} {'staked':>9} {'pnl':>9} {'roi':>8} "
-        f"{'roi 90%CI':>19} {'maxDD':>7} {'avgCLV':>8} {'beat':>6}"
+        f"{'roi 90%CI':>19} {'roi@2%slip':>10} {'maxDD':>7} {'avgCLV':>8} {'beat':>6}"
     )
     for s in [*report.strategies.values(), report.baseline]:
         ci = s.roi_interval()
         ci_s = f"[{ci[0]:+.1%},{ci[1]:+.1%}]" if ci else "n/a"
         lines.append(
             f"{s.name:<26} {s.n_bets:>5} {s.flagged_zero_stake:>7} {s.total_staked!s:>9} "
-            f"{s.pnl!s:>9} {_f(s.roi, True):>8} {ci_s:>19} {_f(s.max_drawdown, True):>7} "
+            f"{s.pnl!s:>9} {_f(s.roi, True):>8} {ci_s:>19} "
+            f"{_f(s.roi_with_slippage(0.02), True):>10} {_f(s.max_drawdown, True):>7} "
             f"{_f(s.avg_clv, True):>8} {_f(s.clv_beat_rate, True):>6}"
             + ("  RUINED" if s.ruined else "")
         )
@@ -88,8 +93,27 @@ def render(report: BacktestReport) -> str:
         for ts in [*report.totals_strategies.values(), *baseline_rows]:
             lines.append(
                 f"{ts.name:<26} bets={ts.n_bets:<5} roi={_f(ts.roi, True):>8} "
+                f"roi@2%slip={_f(ts.roi_with_slippage(0.02), True):>8} "
                 f"maxDD={_f(ts.max_drawdown, True):>7} avgCLV={_f(ts.avg_clv, True):>8}"
                 + ("  RUINED" if ts.ruined else "")
+            )
+    if settings is not None and ruin_sims > 0:
+        lines.append("")
+        lines.append(
+            f"Risk of ruin ({ruin_sims} Monte Carlo paths, live sizing; "
+            "'market-true' draws outcomes from the Pinnacle close)"
+        )
+        for st in [*report.strategies.values(), *report.totals_strategies.values()]:
+            ra = ruin_analysis(st.bets, settings, simulations=ruin_sims)
+            if ra is None:
+                continue
+            mm = ra.market_true_median
+            market_median = "n/a" if mm is None else f"{mm:.2f}"
+            lines.append(
+                f"{st.name:<26} P(lose half) model-true={ra.model_true_p_halved:>6.1%} "
+                f"market-true={_f(ra.market_true_p_halved, True):>6}  ruin "
+                f"model={ra.model_true_ruin:.1%} market={_f(ra.market_true_ruin, True)}  "
+                f"median bankroll model={ra.model_true_median:.2f} market={market_median}"
             )
     a = report.arbs
     lines.append("")
@@ -124,6 +148,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--min-train-seasons", type=int, default=2)
     parser.add_argument("--min-bets", type=int, default=100)
+    parser.add_argument(
+        "--ruin-sims", type=int, default=500, help="Monte Carlo paths per strategy (0 to skip)"
+    )
     parser.add_argument("--record", action="store_true", help="append gate results to the DB")
     parser.add_argument("--json", type=Path, help="also write the full report as JSON")
     args = parser.parse_args(argv)
@@ -154,7 +181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         synthetic=args.synthetic,
         totals_models=[m.strip() for m in args.totals_models.split(",") if m.strip()],
     )
-    print(render(report))
+    print(render(report, settings=settings, ruin_sims=args.ruin_sims))
     if args.json:
         args.json.write_text(
             json.dumps(

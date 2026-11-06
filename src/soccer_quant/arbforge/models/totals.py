@@ -222,7 +222,8 @@ def replay_totals(
         market_p = shin_devig(m.pre_ou25[book])[side]
         decision = size_ev_bet(
             ExpectedValue(p, market_p, price, ev, p - market_p),
-            settings.model_copy(update={"bankroll": bank}),
+            settings,
+            bankroll=bank,
         )
         if decision.stake <= 0:
             strat.flagged_zero_stake += 1
