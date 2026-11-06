@@ -325,3 +325,73 @@ class TestQuoteObservations:
             == db.SCHEMA_VERSION
         )
         assert migrated.execute("SELECT COUNT(*) FROM quote_observations").fetchone()[0] == 1
+
+
+class TestQuotePriceKey:
+    """Review round 2 #3: a price change with an unchanged last_update."""
+
+    QUOTE = """INSERT INTO quotes (fetch_id, event_id, bookmaker, market, outcome, point,
+               price, book_last_update, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)"""
+
+    def _seed(self, conn: sqlite3.Connection, fetched: str = "2026-11-07T10:00:00+00:00") -> int:
+        conn.execute(
+            "INSERT OR IGNORE INTO events VALUES "
+            "('e','soccer_epl','2026-11-08T15:00:00+00:00','A','B')"
+        )
+        fid = conn.execute(
+            "INSERT INTO api_fetches (fetched_at, endpoint, sport_key, status_code) "
+            "VALUES (?,?,?,?)",
+            (fetched, "odds", "soccer_epl", 200),
+        ).lastrowid
+        assert fid is not None
+        return fid
+
+    def test_v2_database_rebuilt_with_price_in_key(self, tmp_path: Any) -> None:
+        path = tmp_path / "v2.sqlite3"
+        conn = db.connect(path)
+        conn.execute("DROP TABLE quotes")
+        conn.execute(
+            """CREATE TABLE quotes (
+                quote_id INTEGER PRIMARY KEY AUTOINCREMENT, fetch_id INTEGER NOT NULL,
+                event_id TEXT NOT NULL, bookmaker TEXT NOT NULL, market TEXT NOT NULL,
+                outcome TEXT NOT NULL, point TEXT NOT NULL DEFAULT '', price TEXT NOT NULL,
+                book_last_update TEXT NOT NULL, fetched_at TEXT NOT NULL,
+                UNIQUE (event_id, bookmaker, market, outcome, point, book_last_update))"""
+        )
+        fid = self._seed(conn)
+        at = "2026-11-07T10:00:00+00:00"
+        conn.execute(self.QUOTE, (fid, "e", "fd", "h2h", "A", "", "2.0", at, at))
+        conn.execute("INSERT INTO quote_observations VALUES (1, ?, ?)", (fid, at))
+        conn.execute("UPDATE schema_version SET version = 2")
+        conn.commit()
+        conn.close()
+
+        migrated = db.connect(path)
+        assert migrated.execute("SELECT version FROM schema_version").fetchone()[0] == 3
+        row = migrated.execute("SELECT quote_id, price FROM quotes").fetchone()
+        assert (row["quote_id"], row["price"]) == (1, "2.0")
+        fid2 = self._seed(migrated, "2026-11-07T10:05:00+00:00")
+        migrated.execute(self.QUOTE, (fid2, "e", "fd", "h2h", "A", "", "2.4", at, at))
+        # The first-observation trigger survived the rebuild.
+        assert migrated.execute("SELECT COUNT(*) FROM quote_observations").fetchone()[0] == 2
+        assert migrated.execute("PRAGMA foreign_key_check").fetchall() == []
+        migrated.commit()
+        migrated.close()
+        assert db.connect(path).execute("SELECT COUNT(*) FROM quotes").fetchone()[0] == 2
+
+    def test_changed_price_same_last_update_is_current(self) -> None:
+        conn = db.connect(":memory:")
+        at = "2026-11-07T10:00:00+00:00"
+        f1 = self._seed(conn, at)
+        conn.execute(self.QUOTE, (f1, "e", "fd", "h2h", "A", "", "2.0", at, at))
+        f2 = self._seed(conn, "2026-11-07T10:05:00+00:00")
+        cur = conn.execute(
+            self.QUOTE.replace("INSERT", "INSERT OR IGNORE"),
+            (f2, "e", "fd", "h2h", "A", "", "2.4", at, "2026-11-07T10:05:00+00:00"),
+        )
+        assert cur.rowcount == 1
+        latest = conn.execute(
+            """SELECT q.price FROM quote_observations o JOIN quotes q USING (quote_id)
+               ORDER BY o.fetched_at DESC LIMIT 1"""
+        ).fetchone()
+        assert latest["price"] == "2.4"

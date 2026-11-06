@@ -80,11 +80,14 @@ def ingest_odds(
                 q.outcome,
                 q.point,
                 to_iso(q.book_last_update),
+                str(q.price),
             )
+            # price is part of the key: a changed price with an unchanged
+            # last_update is a new quote, not a duplicate (review 2 #3).
             cur = conn.execute(
                 """INSERT OR IGNORE INTO quotes (fetch_id, event_id, bookmaker, market, outcome,
                    point, price, book_last_update, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (fetch_id, *key[:5], str(q.price), key[5], to_iso(fetched_at)),
+                (fetch_id, *key[:5], key[6], key[5], to_iso(fetched_at)),
             )
             inserted += cur.rowcount
             if cur.rowcount == 0:
@@ -93,7 +96,7 @@ def ingest_odds(
                     """INSERT OR IGNORE INTO quote_observations (quote_id, fetch_id, fetched_at)
                        SELECT quote_id, ?, ? FROM quotes
                        WHERE event_id=? AND bookmaker=? AND market=? AND outcome=? AND point=?
-                         AND book_last_update=?""",
+                         AND book_last_update=? AND price=?""",
                     (fetch_id, to_iso(fetched_at), *key),
                 )
     return IngestSummary(

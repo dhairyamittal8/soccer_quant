@@ -206,7 +206,7 @@ def capture_closing_lines(
                    JOIN quote_observations o ON o.quote_id = q.quote_id
                    WHERE q.event_id=? AND q.bookmaker=? AND q.market=? AND q.outcome=?
                      AND q.point=? AND o.fetched_at < ? AND o.fetched_at >= ?
-                   ORDER BY o.fetched_at DESC, q.book_last_update DESC LIMIT 1""",
+                   ORDER BY o.fetched_at DESC, q.book_last_update DESC, q.quote_id DESC LIMIT 1""",
                 (
                     b["event_id"],
                     b["bookmaker"],

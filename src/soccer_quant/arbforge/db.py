@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _APPEND_ONLY_TABLES = ("paper_bets", "bet_closing_lines", "bet_settlements", "model_gate_results")
 
@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS quotes (
     price            TEXT    NOT NULL,
     book_last_update TEXT    NOT NULL,
     fetched_at       TEXT    NOT NULL,
-    UNIQUE (event_id, bookmaker, market, outcome, point, book_last_update)
+    -- price is in the key (schema v3): a book can change a price without
+    -- bumping last_update, and that change must not be dropped as a dup.
+    UNIQUE (event_id, bookmaker, market, outcome, point, book_last_update, price)
 );
 CREATE INDEX IF NOT EXISTS ix_quotes_event_market
     ON quotes (event_id, market, point, fetched_at);
@@ -193,25 +195,54 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+_QUOTES_V3 = (
+    _SCHEMA[_SCHEMA.index("CREATE TABLE IF NOT EXISTS quotes (") :].split(");", 1)[0] + ");"
+)
+
+
+def _rebuild_quotes_v3(conn: sqlite3.Connection) -> None:
+    """v2 -> v3: add `price` to the quotes UNIQUE key. SQLite can't alter a
+    constraint, so the table is rebuilt with every row (and quote_id) kept."""
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            "BEGIN;\n"
+            + _QUOTES_V3.replace("IF NOT EXISTS quotes (", "quotes_v3 (")
+            + """
+            INSERT INTO quotes_v3 SELECT quote_id, fetch_id, event_id, bookmaker, market,
+                outcome, point, price, book_last_update, fetched_at FROM quotes;
+            DROP TABLE quotes;
+            ALTER TABLE quotes_v3 RENAME TO quotes;
+            UPDATE schema_version SET version = 3;
+            COMMIT;"""
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(_SCHEMA + _append_only_triggers())  # index + trigger on new table
+
+
 def migrate(conn: sqlite3.Connection) -> None:
-    """Create the schema if absent. Idempotent."""
+    """Create the schema if absent, and upgrade older versions. Idempotent."""
     with conn:
         conn.executescript(_SCHEMA + _append_only_triggers())
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         if row is None:
             conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
             return
-        if row["version"] == 1:
+        version = int(row["version"])
+        if version == 1:
             # v1 -> v2: backfill one observation per existing quote (its first sighting).
             conn.execute(
                 """INSERT OR IGNORE INTO quote_observations (quote_id, fetch_id, fetched_at)
                    SELECT quote_id, fetch_id, fetched_at FROM quotes"""
             )
             conn.execute("UPDATE schema_version SET version = 2")
-        elif row["version"] != SCHEMA_VERSION:
-            raise RuntimeError(
-                f"database schema version {row['version']} != expected {SCHEMA_VERSION}"
-            )
+            version = 2
+        elif version not in (2, SCHEMA_VERSION):
+            raise RuntimeError(f"database schema version {version} != expected {SCHEMA_VERSION}")
+    if version == 2:
+        _rebuild_quotes_v3(conn)
 
 
 @contextmanager
