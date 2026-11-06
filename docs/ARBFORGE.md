@@ -117,5 +117,16 @@ Key settings: `BANKROLL` (100), `KELLY_FRACTION` (0.25), `MAX_BET_FRACTION`
 - football-data.co.uk has no BTTS odds, so BTTS is live-only (not backtested).
 - Nautilus doesn't settle sports outcomes in a backtest. `verify` applies the
   ledger's recorded results to Nautilus's fills.
+- The backtest gate is computed on football-data.co.uk's UK books, while
+  live betting uses US books. A pass is evidence about the method, not a
+  guarantee for US prices. Live sharp CLV is the confirmation that counts.
+- Settlement uses the score The Odds API reports. For cup knockouts that
+  may include extra time, while 1X2 bets settle on 90 minutes. Treat
+  Champions League knockout settlements as provisional and check them.
+- Elo and LightGBM features are as-of each match's kickoff; Poisson and
+  Dixon-Coles refit as-of each weekly block's start. Both are leakage-free,
+  but the decision times differ slightly.
+- Quarter totals lines (2.25, 2.75) are never flagged (half-win/half-loss
+  settlement isn't modelled).
 - On $100 with a $1 minimum bet, many small edges and arbs size to $0 or die
   after rounding. They are still logged (stake 0) so their CLV is measured.

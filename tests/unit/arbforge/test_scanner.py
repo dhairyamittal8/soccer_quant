@@ -402,3 +402,17 @@ def test_quarter_lines_are_never_flagged(conn: sqlite3.Connection) -> None:
     add_book(conn, "draftkings", {"Over": "2.30", "Under": "1.80"}, market="totals", point="2.25")
     add_book(conn, "fanduel", {"Over": "1.80", "Under": "2.30"}, market="totals", point="2.25")
     assert books(conn) == []
+
+
+def test_reflag_at_new_price_does_not_stack(conn: sqlite3.Connection) -> None:
+    from soccer_quant.arbforge.paper import log_scan
+
+    add_book(conn, "pinnacle", h2h("2.08", "3.55", "3.75"))
+    add_book(conn, "fanduel", h2h("2.60", "3.40", "3.50"))
+    log_scan(conn, scan(conn, S, now=NOW), ev_trusted=False)
+    add_book(conn, "fanduel", h2h("2.65", "3.40", "3.50"), at=NOW - timedelta(minutes=1))
+    again = scan(conn, S, now=NOW + timedelta(minutes=1))
+    home = [b for b in again.ev_bets if b.outcome == "Home"]
+    assert home
+    assert home[0].sizing.stake == 0
+    assert home[0].sizing.reason == "already holding selection"

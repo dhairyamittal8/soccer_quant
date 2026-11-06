@@ -96,6 +96,8 @@ def _cap_fixture_exposure(
         key = (r["event_id"], r["bookmaker"], r["market"], r["point"], r["outcome"], r["price"])
         logged[key] = logged.get(key, Decimal(0)) + Decimal(r["stake"])
     exposure = open_exposure(conn)
+    held = {(k[0], k[2], k[3], k[4]) for k, v in logged.items() if v > 0}
+    """Selections (event, market, point, outcome) already holding open stake."""
     new: list[int] = []
     out: list[EvOpportunity] = list(bets)
     for i, b in enumerate(bets):
@@ -104,6 +106,14 @@ def _cap_fixture_exposure(
             # Logged with stake 0 by log_scan: never consumes fixture room.
             if b.sizing.stake != 0:
                 out[i] = replace(b, sizing=replace(b.sizing, stake=Decimal(0)))
+            continue
+        selection = (b.event.event_id, b.market, b.point, b.outcome)
+        if key not in logged and selection in held:
+            # One open position per selection: a re-flag at a new price or book
+            # must not stack another full stake on the same outcome.
+            out[i] = replace(
+                b, sizing=replace(b.sizing, stake=Decimal(0), reason="already holding selection")
+            )
             continue
         if key in logged:
             if logged[key] != b.sizing.stake:

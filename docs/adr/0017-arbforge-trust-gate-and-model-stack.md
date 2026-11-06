@@ -48,6 +48,20 @@ will look good by luck.
    bankroll, open positions included). Exchange prices are converted to
    net-of-commission odds before any maths.
 
+7. **How the market baseline in CLAUDE.md rule 3 is enforced.** The gate
+   doesn't require beating Pinnacle's log loss outright (it's reported).
+   It requires betting edge *against* the market instead: mean sharp CLV
+   significantly > 0 (Bonferroni) and ROI above a naive market-favourite
+   strategy. Beating a sharp market's overall log loss is neither necessary
+   nor realistic for a strategy that only bets where it disagrees.
+8. **Independent review.** An adversarial review of this code found and
+   fixed: unchanged re-sighted prices treated as stale (now
+   `quote_observations`, schema v2), fixture-cap netting and suspect bets
+   consuming room, the static bankroll in live sizing, prematch sweeps
+   re-running after each kickoff, backtest bets sized on results still in
+   play (now concurrency windows plus a 50% open-exposure cap), stale-line
+   move timing, and quarter-line settlement.
+
 ## Consequences
 
 - Passing the gate is deliberately hard. Expect most strategies to fail on
