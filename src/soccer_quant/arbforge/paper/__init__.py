@@ -247,7 +247,13 @@ def _sharp_fair_at(
     kickoff: datetime,
 ) -> dict[str, float] | None:
     just_before = kickoff - timedelta(microseconds=1)
-    books = load_books(conn, now=just_before, max_quote_age=CLOSING_WINDOW, as_of=just_before)
+    books = load_books(
+        conn,
+        now=just_before,
+        max_quote_age=CLOSING_WINDOW,
+        as_of=just_before,
+        commissions=settings.commissions,
+    )
     group = group_by_market(books).get(key)
     if not group:
         return None
@@ -267,6 +273,8 @@ def bet_result(
     if market == "btts" and outcome in ("Yes", "No"):
         both = home_goals > 0 and away_goals > 0
         return "win" if both == (outcome == "Yes") else "loss"
+    if market == "totals" and point and (Decimal(point) * 2) % 1 != 0:
+        return "void"  # quarter line: never flagged by the scanner; refuse to guess
     if market == "totals" and point:
         line = Decimal(point)
         total = Decimal(home_goals + away_goals)

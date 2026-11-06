@@ -389,3 +389,16 @@ def test_global_open_exposure_cap(conn: sqlite3.Connection) -> None:
     assert len([b for b in result.ev_bets if b.event.event_id.startswith("g")]) == 3
     assert sum(b.sizing.stake for b in result.ev_bets) <= Decimal("6")
     assert any("exposure cap" in b.sizing.reason for b in result.ev_bets)
+
+
+def test_quarter_lines_are_never_flagged(conn: sqlite3.Connection) -> None:
+    """Review #8: 2.25 / 2.75 lines settle half-win/half-loss; never flagged."""
+    from soccer_quant.arbforge.scanner.books import is_half_line
+
+    assert is_half_line("2.5")
+    assert is_half_line("3")
+    assert not is_half_line("2.25")
+    assert not is_half_line("x")
+    add_book(conn, "draftkings", {"Over": "2.30", "Under": "1.80"}, market="totals", point="2.25")
+    add_book(conn, "fanduel", {"Over": "1.80", "Under": "2.30"}, market="totals", point="2.25")
+    assert books(conn) == []

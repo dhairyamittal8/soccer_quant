@@ -186,3 +186,17 @@ def test_budget_ignores_fetches_already_run(tmp_path: Path) -> None:
     )
     assert [f.kind for f in plan.fetches] == ["closing", "closing"]
     assert plan.dropped == []
+
+
+def test_failed_due_sweep_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__ODDS_API_KEY", "k")
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__DB_PATH", str(tmp_path / "af.sqlite3"))
+    monkeypatch.setenv("SOCCER_QUANT_ARBFORGE__SPORTS", '["soccer_epl"]')
+    assert main(["events"], http=FakeHttp([(200, _events_payload(), 400)])) == 0
+    assert main(["due"], http=FakeHttp([(500, {}, 399)])) == 0  # sweep fails
+    retry = FakeHttp([(200, [], 398)])
+    assert main(["due"], http=retry) == 0
+    assert len(retry.calls) == 1  # still due: retried
+    capsys.readouterr()

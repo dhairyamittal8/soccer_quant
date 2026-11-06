@@ -56,6 +56,14 @@ class MarketBook:
         return self.prices[self.outcomes.index(outcome)]
 
 
+def is_half_line(point: str) -> bool:
+    """True for whole or half-goal lines (2, 2.5); False for quarter lines (2.25)."""
+    try:
+        return (Decimal(point) * 2) % 1 == 0
+    except (ArithmeticError, ValueError):
+        return False
+
+
 def expected_outcomes(market: str, event: EventInfo) -> tuple[str, ...] | None:
     """Canonical outcome order for markets the scanner understands, or None to skip."""
     if market == "h2h":
@@ -147,6 +155,10 @@ def load_books(
         event = events[event_id]
         wanted = expected_outcomes(market, event)
         if wanted is None:
+            continue
+        if market == "totals" and not is_half_line(point):
+            # Quarter (Asian) lines settle half-win/half-loss, which the
+            # ledger doesn't model, so they are never flagged.
             continue
         by_outcome = {r["outcome"]: r for r in group}
         if set(by_outcome) != set(wanted):

@@ -17,7 +17,13 @@ from soccer_quant.arbforge.models.history import HistoricalMatch
 from soccer_quant.arbforge.models.walkforward import EvalRow, WalkForwardResult
 
 _SRC = Path(__file__).resolve().parents[2]  # .../soccer_quant
-_CODE_DIRS = (_SRC / "arbforge" / "models", _SRC / "models", _SRC / "integrations")
+_CODE_DIRS = (
+    _SRC / "arbforge" / "models",
+    _SRC / "arbforge" / "scanner",  # shin_devig lives here
+    _SRC / "models",
+    _SRC / "pricing",
+    _SRC / "integrations",
+)
 
 
 def _code_fingerprint() -> str:

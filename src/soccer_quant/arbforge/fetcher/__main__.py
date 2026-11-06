@@ -106,7 +106,8 @@ def _due(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSett
             client, conn, settings.model_copy(update={"sports": (fetch.sport_key,)})
         )
         _print_report(report)
-        mark_ran(conn, fetch, now=now)
+        if fetch.sport_key in report.summaries:
+            mark_ran(conn, fetch, now=now)  # failed sweeps stay due and are retried
         if report.stopped_on_reserve:
             return 1
     print(f"due={len(due)}")

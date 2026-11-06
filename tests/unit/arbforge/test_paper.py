@@ -47,6 +47,7 @@ class TestBetResult:
             ("totals", "Over", "2.5", 2, 1, "win"),
             ("totals", "Under", "2.5", 2, 1, "loss"),
             ("totals", "Under", "3", 2, 1, "push"),
+            ("totals", "Over", "2.25", 2, 0, "void"),
             ("btts", "Yes", "", 1, 1, "win"),
             ("btts", "No", "", 1, 1, "loss"),
             ("btts", "No", "", 2, 0, "win"),
