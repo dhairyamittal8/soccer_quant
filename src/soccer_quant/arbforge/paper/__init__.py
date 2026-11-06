@@ -265,9 +265,14 @@ def _sharp_fair_at(
 
 def bet_result(
     market: str, outcome: str, point: str, home: str, away: str, home_goals: int, away_goals: int
-) -> str:
-    """'win', 'loss', 'push' or 'void' for one bet, given the final score."""
+) -> str | None:
+    """'win', 'loss', 'push' or 'void' for one bet, given the final score.
+
+    None when an h2h outcome matches neither team nor Draw: the bet stays
+    unsettled (and `doctor` flags it) instead of being booked as a loss."""
     if market == "h2h":
+        if outcome not in (home, away, DRAW):
+            return None
         winner = home if home_goals > away_goals else away if away_goals > home_goals else DRAW
         return "win" if outcome == winner else "loss"
     if market == "btts" and outcome in ("Yes", "No"):
@@ -298,6 +303,7 @@ def settle_bets(conn: sqlite3.Connection, *, now: datetime) -> int:
            LEFT JOIN effective_settlements s ON s.bet_id = b.bet_id
            WHERE s.bet_id IS NULL"""
     ).fetchall()
+    skipped = 0
     with conn:
         for r in rows:
             result = bet_result(
@@ -309,13 +315,16 @@ def settle_bets(conn: sqlite3.Connection, *, now: datetime) -> int:
                 r["home_score"],
                 r["away_score"],
             )
+            if result is None:
+                skipped += 1  # outcome name no longer matches the event: never guess
+                continue
             stake, price = Decimal(r["stake"]), Decimal(r["price"])
             pnl = stake * (price - 1) if result == "win" else -stake if result == "loss" else _ZERO
             conn.execute(
                 "INSERT INTO bet_settlements VALUES (?,?,?,?)",
                 (r["bet_id"], result, str(pnl), to_iso(now)),
             )
-    return len(rows)
+    return len(rows) - skipped
 
 
 RESULTS = ("win", "loss", "push", "void")

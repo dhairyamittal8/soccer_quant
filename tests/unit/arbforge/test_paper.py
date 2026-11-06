@@ -220,3 +220,11 @@ def test_export_cells_neutralise_formulas_but_keep_numbers() -> None:
     assert _cell("Arsenal") == "Arsenal"
     assert _cell(None) == ""
     assert _cell(2.5) == 2.5
+
+
+def test_unrecognised_h2h_outcome_is_left_unsettled() -> None:
+    """Review 3 #1: an outcome matching neither team nor Draw isn't a loss."""
+    from soccer_quant.arbforge.paper import bet_result
+
+    assert bet_result("h2h", "Man Utd", "", "Manchester United", "Chelsea", 2, 0) is None
+    assert bet_result("h2h", "Draw", "", "Manchester United", "Chelsea", 1, 1) == "win"

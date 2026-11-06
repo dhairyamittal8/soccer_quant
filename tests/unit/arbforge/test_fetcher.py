@@ -458,13 +458,15 @@ class TestReserveReview2:
         assert CreditUsage.from_headers({"x-requests-remaining": "inf"}).remaining is None
 
 
-def test_event_metadata_corrections_apply() -> None:
+def test_event_names_kept_from_first_sighting() -> None:
+    """Review 3 #1: bets store the outcome name as flagged; a rename must not
+    change what they settle against."""
     from soccer_quant.arbforge.fetcher.normalize import EventRow
     from soccer_quant.arbforge.fetcher.store import upsert_event
 
     conn = db.connect(":memory:")
     t = datetime(2026, 11, 8, 15, tzinfo=UTC)
-    upsert_event(conn, EventRow("e", "soccer_epl", t, "Spurs", "Chelsea"))
-    upsert_event(conn, EventRow("e", "soccer_epl", t, "Tottenham Hotspur", "Chelsea"))
+    upsert_event(conn, EventRow("e", "soccer_epl", t, "Man Utd", "Chelsea"))
+    upsert_event(conn, EventRow("e", "soccer_epl", t, "Manchester United", "Chelsea"))
     row = conn.execute("SELECT home_team FROM events").fetchone()
-    assert row["home_team"] == "Tottenham Hotspur"
+    assert row["home_team"] == "Man Utd"
