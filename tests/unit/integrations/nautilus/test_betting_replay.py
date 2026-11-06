@@ -159,7 +159,7 @@ def test_hashed_id_collision_is_refused(
 ) -> None:
     from soccer_quant.integrations.nautilus import betting
 
-    monkeypatch.setattr(betting, "_int_id", lambda *parts: 7)  # force every id to collide
+    monkeypatch.setattr(betting, "_int_id", lambda *_: 7)  # force every id to collide
     bets = [b for b in load_ledger_bets(conn) if b.stake > 0]
     with pytest.raises(ValueError, match="id collision"):
         replay(bets, starting_balance=Decimal(100))
