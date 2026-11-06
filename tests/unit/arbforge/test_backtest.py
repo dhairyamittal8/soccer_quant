@@ -536,3 +536,19 @@ class TestLineShopping:
         m = hm(0, 2, 0)
         r = replay_strategy("x", [m], lambda _: (0.50, 0.25, 0.25), S)
         assert line_shopping_value(r.bets, [m]) is None
+
+
+class TestSeasonSegments:
+    def test_per_season_lines_count_losing_folds(self, csv_dir: Path) -> None:
+        from soccer_quant.arbforge.backtest.__main__ import _season_lines
+
+        matches = load_csvs(sorted(csv_dir.glob("*.csv"))).matches
+        report = run_backtest(
+            matches, S, models=["elo"], min_bets=10, synthetic=True, totals_models=[]
+        )
+        lines = _season_lines(report)
+        assert lines[1].startswith("Per-season")
+        elo = next(line for line in lines if line.strip().startswith("elo "))
+        seasons = {str(r.match.season) for r in report.walk_forward.rows}
+        assert any(f"{s} n=" in elo or f"{s}* n=" in elo for s in seasons)
+        assert "losing " in elo

@@ -16,7 +16,7 @@ import argparse
 import json
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from soccer_quant.arbforge.backtest import (
@@ -26,7 +26,7 @@ from soccer_quant.arbforge.backtest import (
     run_backtest,
     strategy_names,
 )
-from soccer_quant.arbforge.backtest.replay import SMALL_SEGMENT, StrategyResult
+from soccer_quant.arbforge.backtest.replay import SMALL_SEGMENT, BetRecord, StrategyResult
 from soccer_quant.arbforge.backtest.ruin import ruin_analysis
 from soccer_quant.arbforge.backtest.trials import (
     log_trials,
@@ -57,13 +57,19 @@ def _f(value: object, pct: bool = False) -> str:
     return str(value)
 
 
-def _league_lines(strategies: Sequence[StrategyResult]) -> list[str]:
-    """Per-league ROI/CLV for each strategy, only when bets span >1 league.
-    A strategy that wins in one league and loses in the rest shows it here."""
-    rows = [(s, s.segments()) for s in strategies if s.bets]
+def _segment_lines(
+    title: str,
+    strategies: Sequence[StrategyResult],
+    key: Callable[[BetRecord], str] | None = None,
+) -> list[str]:
+    """ROI/CLV per segment (league by default) for each strategy, only when
+    bets span more than one segment, with the count of losing segments. A
+    strategy that wins in one league or season and loses in the rest shows
+    it here (CLAUDE.md rule 8: show losing folds)."""
+    rows = [(s, s.segments() if key is None else s.segments(key)) for s in strategies if s.bets]
     if not any(len(segs) > 1 for _, segs in rows):
         return []
-    lines = ["", f"Per-league (* = fewer than {SMALL_SEGMENT} bets: too small to read)"]
+    lines = ["", f"{title} (* = fewer than {SMALL_SEGMENT} bets: too small to read)"]
     for s, segs in rows:
         cells = []
         for seg in segs:
@@ -72,8 +78,27 @@ def _league_lines(strategies: Sequence[StrategyResult]) -> list[str]:
                 f"{seg.key}{mark} n={seg.n_bets} roi={_f(seg.roi, True)} "
                 f"clv={_f(seg.avg_clv, True)}"
             )
-        lines.append(f"  {s.name:<24} " + " | ".join(cells))
+        losing = sum(seg.pnl < 0 for seg in segs)
+        lines.append(f"  {s.name:<24} losing {losing}/{len(segs)}: " + " | ".join(cells))
     return lines
+
+
+def _league_lines(strategies: Sequence[StrategyResult]) -> list[str]:
+    return _segment_lines("Per-league", strategies)
+
+
+def _season_lines(report: BacktestReport) -> list[str]:
+    seasons = {r.match.match_id: f"{r.match.season}" for r in report.walk_forward.rows}
+
+    def season(bet: BetRecord) -> str:
+        return seasons.get(bet.match_id, "?")
+
+    strategies = [
+        *report.strategies.values(),
+        report.baseline,
+        *report.totals_strategies.values(),
+    ]
+    return _segment_lines("Per-season (walk-forward test folds)", strategies, season)
 
 
 def render(
@@ -117,6 +142,7 @@ def render(
         for k, v in shop.items():
             lines.append(f"  {k:<24} {v:+.2%}")
     lines.extend(_league_lines([*report.strategies.values(), report.baseline]))
+    lines.extend(_season_lines(report))
     if report.totals_reports:
         lines.append("")
         lines.append("Over/Under 2.5")
