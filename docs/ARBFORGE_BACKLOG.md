@@ -2,8 +2,9 @@
 
 Autonomous build window: 2026-11-06 16:08 UTC to about 03:30 UTC (09:00 IST).
 The rules in `CLAUDE.md` always apply: paper only, no sportsbook automation,
-and the backtest gate decides what is trusted. Network access is unchanged
-(the Odds API and football-data.co.uk are still blocked in this sandbox).
+and the backtest gate decides what is trusted. Network: since 01:40 UTC this
+session runs on the personal `soccer_quant` cloud environment, which allows
+only api.the-odds-api.com and (www.)football-data.co.uk.
 
 | # | Item | Status |
 |---|---|---|
@@ -50,6 +51,57 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 32 | Persistent Bonferroni trial ledger across runs (`backtest_trials`) | done |
 | 33 | `arbforge doctor`: one-command readiness check (key set, schema, network hosts, data, gate, credits) | done |
 
+## Morning summary (03:35 UTC, 2026-11-07)
+
+**State:** branch `arbforge`, all work committed and pushed; `make check`
+green (1975 passed, 4 skipped). 42 backlog items done.
+
+**Built overnight (items 28-42, on top of 1-27):**
+- Backtest honesty: per-league and per-season ROI/CLV with losing-fold counts,
+  line-shopping value, `--holdout-season`, a persistent Bonferroni trial
+  ledger (every strategy, code + settings version and data subset ever
+  tried counts), and `--record` refusals (synthetic data, holdout, weakened
+  gate, CSVs mixing synthetic and real rows).
+- Ledger: settlement corrections as new rows (`arbforge correct`), shown in
+  every reader and the export.
+- Risk: drawdown circuit breaker (+EV staked 0 while >30% below peak,
+  14-day cooldown), identical in the live scanner and both backtest replays.
+- Operations: `arbforge doctor [--network]` (read-only readiness check, also
+  a dashboard panel) and `fetcher tick` (the whole paper loop from one cron
+  line: free kickoff refresh, planned odds sweeps, scan, closing lines,
+  scores only when due with a 6-try cap, settle; locked against overlap).
+
+**Independent reviews:** four rounds (two before midnight, two after) found
+24 confirmed bugs, all fixed with regression tests. The most serious:
+team renames turning winning bets into losses; a single synthetic-marked CSV
+row disabling the trial ledger; overlapping ticks writing duplicate rows into
+the append-only ledger; the settlements view being re-created on every
+connect (concurrent crashes); a 14-day halt tripped by an arb's settlement
+order; a never-completed match burning 2 credits an hour.
+
+**Real data (first time):** see #42. Nothing passes the gate, so every live
+flag is untrusted, which is the correct outcome. Pinnacle is the best
+forecaster. Stand-alone models lose (ROI -11% to -32%, negative CLV). The
+market-blended models are the only promising strategy (154 bets, ROI +7.5%,
+CLV +0.2%, not significant). The Over/Under consensus +12.7% CLV is very
+likely an artifact of football-data's `Max` column.
+Longer history (2014-15 to 2024-25, 19,837 matches, 9 test seasons): the
+first two detached runs were killed silently (no traceback, most likely by
+session restarts); a third, tracked run started at 03:32 UTC. Its log is the
+`real_backtest_long.log` file in this session's scratchpad.
+
+**What you still need to do (on your machine; this container is temporary):**
+1. `.env`: `SOCCER_QUANT_ARBFORGE__ODDS_API_KEY=...` (The Odds API takes the
+   key only as a URL parameter, so the cloud credential feature can't hold
+   it, and it must never be pasted into chat or committed).
+2. Download the same football-data CSVs into `data/football_data/` (the loop
+   in #42; follow redirects) and run
+   `uv run python -m soccer_quant.arbforge.backtest --csv data/football_data/ --record`.
+3. `uv run python -m soccer_quant.arbforge doctor --network` until it shows
+   no FAIL.
+4. Cron: `*/5 * * * * cd /path/to/soccer_quant && uv run python -m soccer_quant.arbforge.fetcher tick >> data/tick.log 2>&1`,
+   plus `arbforge report` once a day. Paper only: nothing is ever placed.
+
 ## Log
 - 16:09 UTC: #1 end-to-end integration test (tests/integration/arbforge) green.
 - 16:11 UTC: #2 blend_<model> (log-linear pooling with Pinnacle, weights MLE on OOS preds only). Synthetic: blend_elo CLV -1.08% -> +1.32%, ROI -18% -> -1.4%; blend_dixon_coles CLV +2.10%. Still can't beat a near-truth synthetic market (expected).
@@ -90,7 +142,7 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 23:12 UTC: #39 `fetcher tick` = due -> scan + log -> closing lines -> scores (2 credits/league, only when a flagged match kicked off >2.5h ago, <3 days, no result, not fetched in the last hour) -> settle. Cron line in ARBFORGE.md.
 - 23:58 UTC: #40 `tick` calls the free events endpoint for any league not refreshed in 6h, so one cron line covers the whole loop (plus `arbforge report` daily).
 - 00:22 UTC: #41 review round 4 found 7 confirmed bugs, all fixed with regression tests: (1) the breaker replayed a settlement batch bet by bet, so an arb whose losing leg had the lower id tripped a 14-day halt the net result never justified -> one step per settlement time; (2) re-creating the `effective_settlements` view on every connect raced (concurrent connects crashed, readers saw "no such table") -> re-created only when its SQL differs, under BEGIN IMMEDIATE; (3) two overlapping ticks could write a duplicate row into the append-only ledger and crash settling -> non-blocking tick lock, a UNIQUE index on (kind, group, book, outcome) with INSERT OR IGNORE, idempotent settle; (4) the totals backtest ignored the breaker -> same rule as 1X2; (5) a never-completed match cost 2 credits an hour for 3 days -> max 6 scores attempts per event, then reported as STUCK; (6) `scanner.__all__` named a removed function; (7) doctor's read-only URI broke on paths with '#', '?' or '%'. Minor: halted counts only include stakes the breaker removed; settle timestamps come after the scores fetch; an events-payload error no longer stops the tick. Known, documented: totals bets on matches without Pinnacle 1X2 odds show season '?' in the per-season table; a correction keeps its original settled_at, so it can change past halt windows.
-- 01:50 UTC: #42 FIRST REAL-DATA RUN. The user asked me to do the setup steps. Network: a personal `soccer_quant` cloud environment now allows only api.the-odds-api.com, www.football-data.co.uk and football-data.co.uk (www redirects to the bare domain). Downloaded E0/SP1/D1/I1/F1 for 2021-22..2024-25 (7,156 matches), ran `backtest --csv data/football_data/ --record` (test folds 2023-24 and 2024-25, 3,504 matches). Gate: NOTHING passes, so every live flag stays untrusted, as designed. Highlights:
+- 02:18 UTC: #42 FIRST REAL-DATA RUN. The user asked me to do the setup steps. Network: a personal `soccer_quant` cloud environment now allows only api.the-odds-api.com, www.football-data.co.uk and football-data.co.uk (www redirects to the bare domain). Downloaded E0/SP1/D1/I1/F1 for 2021-22..2024-25 (7,156 matches), ran `backtest --csv data/football_data/ --record` (test folds 2023-24 and 2024-25, 3,504 matches). Gate: NOTHING passes, so every live flag stays untrusted, as designed. Highlights:
   - Pinnacle is the best forecaster (log loss 0.9586). Elo 0.984, LightGBM 0.992, Dixon-Coles 1.014, Poisson 1.095 (worse than the constant 1.078).
   - Stand-alone models bet against the market and lose: ROI -11% to -32%, CLV -3.6% to -4.6%, about 81% max drawdown; the breaker halted 138-196 flags each.
   - blend_elo / blend_dixon_coles: 154 bets, ROI +7.5% (90% CI -1.4% to +15.6%), CLV +0.21%, max drawdown 8%. They fail only `clv_significant`, and their predictions are essentially the market (log loss 0.9583).
