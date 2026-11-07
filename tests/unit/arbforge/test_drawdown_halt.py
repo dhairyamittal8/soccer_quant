@@ -106,3 +106,40 @@ def test_a_correction_can_lift_the_halt() -> None:
     assert scan(conn, S, now=NOW).halt is not None
     correct_settlement(conn, 2, "void", reason="wrong score feed", now=NOW)
     assert scan(conn, S, now=NOW).halt is None
+
+
+def test_dip_inside_one_settlement_batch_does_not_trip() -> None:
+    """Review 4 #1: arb legs settle together; leg order mustn't matter."""
+    conn = db.connect(":memory:")
+    add_event(conn, "old", NOW - timedelta(days=20))
+    when = db.to_iso(NOW - timedelta(days=1))
+    for n, pnl in enumerate(["-40", "15.5"]):  # 100 -> 60 -> 75.5 within one batch
+        conn.execute(
+            """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
+               outcome, point, price, stake, fair_probability, expected_value,
+               probability_source, trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                when,
+                "arb",
+                "g",
+                "old",
+                f"b{n}",
+                "h2h",
+                f"X{n}",
+                "",
+                "2.0",
+                "40",
+                0.5,
+                0.0,
+                "sharp:pinnacle",
+                1,
+                "t",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO bet_settlements VALUES (?,?,?,?)",
+            (n + 1, "loss" if pnl.startswith("-") else "win", pnl, when),
+        )
+    br = breaker_state(conn, S, Decimal(100))
+    assert br.bankroll == Decimal("75.5")
+    assert br.reason(NOW) is None

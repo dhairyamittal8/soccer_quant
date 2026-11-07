@@ -151,23 +151,6 @@ CREATE TABLE IF NOT EXISTS bet_settlement_corrections (
     corrected_at  TEXT NOT NULL
 );
 
--- The settlement in force: the latest correction if any, else the original.
--- `settled_at` stays the original time so the equity curve keeps its order.
--- A view holds no data, so it is re-created on every connect (keeps it current).
-DROP VIEW IF EXISTS effective_settlements;
-CREATE VIEW effective_settlements AS
-SELECT s.bet_id,
-       COALESCE(c.result, s.result) AS result,
-       COALESCE(c.pnl, s.pnl)       AS pnl,
-       s.settled_at                 AS settled_at,
-       c.corrected_at               AS corrected_at,
-       c.reason                     AS correction_reason,
-       s.result                     AS original_result
-FROM bet_settlements s
-LEFT JOIN bet_settlement_corrections c
-  ON c.correction_id = (SELECT MAX(correction_id) FROM bet_settlement_corrections x
-                        WHERE x.bet_id = s.bet_id);
-
 -- Planned fetches already executed (so a cron-driven `due` runs each once).
 CREATE TABLE IF NOT EXISTS planned_runs (
     sport_key  TEXT NOT NULL,
@@ -269,6 +252,67 @@ def _rebuild_quotes_v3(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA + _append_only_triggers())  # index + trigger on new table
 
 
+_VIEW_SQL = """CREATE VIEW effective_settlements AS
+SELECT s.bet_id,
+       COALESCE(c.result, s.result) AS result,
+       COALESCE(c.pnl, s.pnl)       AS pnl,
+       s.settled_at                 AS settled_at,
+       c.corrected_at               AS corrected_at,
+       c.reason                     AS correction_reason,
+       s.result                     AS original_result
+FROM bet_settlements s
+LEFT JOIN bet_settlement_corrections c
+  ON c.correction_id = (SELECT MAX(correction_id) FROM bet_settlement_corrections x
+                        WHERE x.bet_id = s.bet_id)"""
+"""The settlement in force: the latest correction if any, else the original.
+`settled_at` stays the original time so the equity curve keeps its order."""
+
+
+def _ensure_view(conn: sqlite3.Connection) -> None:
+    """(Re)create `effective_settlements` only when its stored SQL differs,
+    under a write lock, so concurrent connects never drop it from under each
+    other (review 4 #2: DROP+CREATE on every connect raced)."""
+
+    def current() -> str | None:
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'effective_settlements'"
+        ).fetchone()
+        return None if row is None else " ".join(str(row[0]).split())
+
+    wanted = " ".join(_VIEW_SQL.split())
+    if current() == wanted:
+        return
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if current() != wanted:  # another connection may have done it meanwhile
+            conn.execute("DROP VIEW IF EXISTS effective_settlements")
+            conn.execute(_VIEW_SQL)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _ensure_flag_unique_index(conn: sqlite3.Connection) -> None:
+    """One ledger row per (kind, group, book, outcome), enforced by SQLite so
+    two overlapping scans can't both log a flag (review 4 #3). A ledger that
+    already holds such a duplicate can't be cleaned (append-only), so the
+    index is skipped there and `arbforge doctor` says so."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ux_paper_bets_flag'"
+    ).fetchone():
+        return
+    try:
+        with conn:
+            conn.execute(
+                "CREATE UNIQUE INDEX ux_paper_bets_flag "
+                "ON paper_bets (kind, group_id, bookmaker, outcome)"
+            )
+    except sqlite3.IntegrityError:
+        pass
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Create the schema if absent, and upgrade older versions. Idempotent."""
     with conn:
@@ -276,7 +320,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         if row is None:
             conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
-            return
+            row = {"version": SCHEMA_VERSION}
         version = int(row["version"])
         if version == 1:
             # v1 -> v2: backfill one observation per existing quote (its first sighting).
@@ -290,6 +334,8 @@ def migrate(conn: sqlite3.Connection) -> None:
             raise RuntimeError(f"database schema version {version} != expected {SCHEMA_VERSION}")
     if version == 2:
         _rebuild_quotes_v3(conn)
+    _ensure_view(conn)
+    _ensure_flag_unique_index(conn)
 
 
 @contextmanager

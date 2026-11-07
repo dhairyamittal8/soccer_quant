@@ -118,3 +118,16 @@ def test_doctor_is_read_only(
 
     raw = sqlite3.connect(path)
     assert raw.execute("SELECT version FROM schema_version").fetchone()[0] == 99
+
+
+def test_open_readonly_escapes_odd_paths(tmp_path: Path) -> None:
+    from soccer_quant.arbforge.doctor import open_readonly
+
+    path = tmp_path / "we#ird?%dir" / "af.sqlite3"
+    db.connect(path).close()
+    conn = open_readonly(path)
+    assert conn is not None
+    assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == db.SCHEMA_VERSION
+    with pytest.raises(Exception, match="readonly"):
+        conn.execute("DELETE FROM api_fetches")
+    assert open_readonly(Path(":memory:")) is None

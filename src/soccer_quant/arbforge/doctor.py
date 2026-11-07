@@ -49,9 +49,12 @@ def _key(settings: ArbForgeSettings) -> Check:
 
 def open_readonly(path: Path) -> sqlite3.Connection | None:
     """The DB opened read-only (never created or migrated), or None if absent."""
-    if str(path) != ":memory:" and not Path(path).exists():
+    if str(path) == ":memory:":
+        return None  # nothing persisted to inspect
+    if not Path(path).exists():
         return None
-    conn = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
+    # as_uri() percent-escapes '#', '?' and '%' in the path (review 4 #7).
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -186,6 +189,13 @@ def _ledger(conn: sqlite3.Connection, now: datetime) -> Check:
         fixes.append("arbforge close")
     if unsettled:
         fixes.append("fetcher scores, then arbforge settle")
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ux_paper_bets_flag'"
+    ).fetchone():
+        fixes.append(
+            "ledger holds duplicate flags from overlapping runs (kept: append-only), so the "
+            "uniqueness index couldn't be added; run scans only via the tick lock"
+        )
     return Check(
         "paper ledger",
         WARN if fixes else OK,

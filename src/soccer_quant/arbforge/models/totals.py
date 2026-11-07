@@ -38,6 +38,7 @@ from soccer_quant.arbforge.models.walkforward import (
 )
 from soccer_quant.arbforge.scanner.ev import shin_devig
 from soccer_quant.arbforge.sizing import floor_to_step, size_ev_bet
+from soccer_quant.arbforge.sizing.breaker import CircuitBreaker
 from soccer_quant.models import scoreline_matrix
 from soccer_quant.pricing.expected_value import ExpectedValue
 
@@ -251,12 +252,15 @@ def replay_totals(
     within concurrency windows (see `backtest.replay.concurrency_windows`)."""
     strat = StrategyResult(name=name, starting_bankroll=settings.bankroll)
     bank = settings.bankroll
+    breaker = CircuitBreaker.from_settings(settings, bank)  # same rule as live (review 4 #4)
     rows = sorted(result.rows, key=lambda r: (r.match.kickoff, r.match.match_id))
     for window in concurrency_windows(rows, lambda r: r.match.kickoff):
         if bank < settings.min_bet:
             strat.ruined = True
             break
         start, open_stake = bank, Decimal(0)
+        breaker.update(window[0].match.kickoff, bank)
+        halted = breaker.reason(window[0].match.kickoff) is not None
         pending: list[tuple[HistoricalMatch, int, str, Decimal, Decimal, float, float]] = []
         for row in window:
             m = row.match
@@ -279,6 +283,9 @@ def replay_totals(
                 open_stake,
                 settings,
             )
+            if halted and stake > 0:
+                strat.halted_flags += 1
+                stake = Decimal(0)
             if stake <= 0:
                 strat.flagged_zero_stake += 1
                 continue

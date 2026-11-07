@@ -153,3 +153,54 @@ def test_events_refreshed_every_six_hours() -> None:
     )
     assert sports_needing_events(conn, sports, now=now) == ["soccer_spain_la_liga"]
     assert sports_needing_events(conn, sports, now=now + timedelta(hours=5)) == list(sports)
+
+
+def test_never_completed_match_stops_costing_credits() -> None:
+    """Review 4 #5: a postponed match burned a scores call every hour."""
+    from soccer_quant.arbforge.fetcher.planner import MAX_SCORE_ATTEMPTS, stuck_events
+
+    now = datetime(2026, 11, 7, 18, tzinfo=UTC)
+    conn = db.connect(":memory:")
+    _flag(conn, "postponed", now - timedelta(hours=10))
+    calls = 0
+    t = now
+    for _ in range(48):  # two days of hourly ticks
+        if sports_needing_scores(conn, now=t):
+            calls += 1
+            conn.execute(
+                "INSERT INTO api_fetches (fetched_at, endpoint, sport_key, status_code) "
+                "VALUES (?,?,?,?)",
+                (db.to_iso(t), "scores", "soccer_epl", 200),
+            )
+        t += timedelta(hours=1)
+    assert calls == MAX_SCORE_ATTEMPTS
+    assert stuck_events(conn, now=t) == ["postponed"]
+
+
+def test_overlapping_ticks_are_serialised(tmp_path: Path) -> None:
+    """Review 4 #3: two ticks at once could double-log a flag."""
+    from soccer_quant.arbforge.fetcher.__main__ import _tick_lock
+
+    path = tmp_path / "af.sqlite3"
+    with _tick_lock(path) as first:
+        assert first
+        with _tick_lock(path) as second:
+            assert not second
+    with _tick_lock(path) as again:
+        assert again
+
+
+def test_ledger_enforces_one_row_per_flag(tmp_path: Path) -> None:
+    import sqlite3
+
+    conn = db.connect(tmp_path / "af.sqlite3")
+    _flag(conn, "e1", datetime(2026, 11, 7, 15, tzinfo=UTC))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
+               outcome, point, price, stake, fair_probability, expected_value,
+               probability_source, trusted, reason)
+               SELECT flagged_at, kind, group_id, event_id, bookmaker, market, outcome, point,
+                      price, stake, fair_probability, expected_value, probability_source,
+                      trusted, reason FROM paper_bets"""
+        )

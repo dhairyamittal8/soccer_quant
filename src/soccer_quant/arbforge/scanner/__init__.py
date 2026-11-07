@@ -175,13 +175,17 @@ def current_bankroll(conn: sqlite3.Connection, start: Decimal) -> Decimal:
 def breaker_state(
     conn: sqlite3.Connection, settings: ArbForgeSettings, start: Decimal
 ) -> CircuitBreaker:
-    """Replay settled P&L (corrections applied) through the circuit breaker."""
+    """Replay settled P&L (corrections applied) through the circuit breaker,
+    one step per settlement time: `settle` books a whole batch (e.g. every
+    leg of an arb) at one timestamp, and a dip that exists only halfway
+    through a batch must not trip the breaker (review 4 #1)."""
     breaker = CircuitBreaker.from_settings(settings, start)
     running = start
     for r in conn.execute(
-        "SELECT pnl, settled_at FROM effective_settlements ORDER BY settled_at, bet_id"
+        """SELECT settled_at, GROUP_CONCAT(pnl, ' ') AS pnls
+           FROM effective_settlements GROUP BY settled_at ORDER BY settled_at"""
     ).fetchall():
-        running += Decimal(r["pnl"])
+        running += sum((Decimal(p) for p in r["pnls"].split()), Decimal(0))
         breaker.update(from_iso(r["settled_at"]), running)
     return breaker
 
@@ -203,6 +207,7 @@ __all__ = [
     "ScanResult",
     "SharpMove",
     "SteamTag",
+    "breaker_state",
     "current_bankroll",
     "drawdown_halt",
     "expected_outcomes",
@@ -212,7 +217,6 @@ __all__ = [
     "load_books",
     "median_consensus",
     "open_exposure",
-    "peak_bankroll",
     "scan",
     "sharp_consensus",
     "sharp_moves",

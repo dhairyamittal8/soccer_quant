@@ -72,10 +72,12 @@ def _insert_bet(
     ).fetchone()
     if dup:
         return False
-    conn.execute(
-        """INSERT INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker, market,
-           outcome, point, price, stake, fair_probability, expected_value, probability_source,
-           trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    # OR IGNORE + the unique index make this idempotent even when two
+    # processes pass the check above at once (review 4 #3).
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO paper_bets (flagged_at, kind, group_id, event_id, bookmaker,
+           market, outcome, point, price, stake, fair_probability, expected_value,
+           probability_source, trusted, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             to_iso(now),
             kind,
@@ -94,7 +96,7 @@ def _insert_bet(
             reason,
         ),
     )
-    return True
+    return cur.rowcount == 1
 
 
 def log_scan(conn: sqlite3.Connection, result: ScanResult, *, ev_trusted: bool) -> LogReport:
@@ -320,10 +322,11 @@ def settle_bets(conn: sqlite3.Connection, *, now: datetime) -> int:
                 continue
             stake, price = Decimal(r["stake"]), Decimal(r["price"])
             pnl = stake * (price - 1) if result == "win" else -stake if result == "loss" else _ZERO
-            conn.execute(
-                "INSERT INTO bet_settlements VALUES (?,?,?,?)",
+            cur = conn.execute(  # OR IGNORE: a concurrent settle already booked it
+                "INSERT OR IGNORE INTO bet_settlements VALUES (?,?,?,?)",
                 (r["bet_id"], result, str(pnl), to_iso(now)),
             )
+            skipped += 1 - cur.rowcount
     return len(rows) - skipped
 
 

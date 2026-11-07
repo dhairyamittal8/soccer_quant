@@ -160,6 +160,7 @@ def render(
                 f"roi@2%slip={_f(ts.roi_with_slippage(0.02), True):>8} "
                 f"maxDD={_f(ts.max_drawdown, True):>7} avgCLV={_f(ts.avg_clv, True):>8}"
                 + ("  RUINED" if ts.ruined else "")
+                + (f"  halted={ts.halted_flags}" if ts.halted_flags else "")
             )
     if settings is not None and ruin_sims > 0:
         lines.append("")

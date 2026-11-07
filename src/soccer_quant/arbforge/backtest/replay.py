@@ -375,7 +375,7 @@ def replay_strategy(
             stake = _within_room(
                 size_ev_bet(evaluation, settings, bankroll=start).stake, start, open_stake, settings
             )
-            if halted:
+            if halted and stake > 0:  # count only stakes the breaker removed
                 result.halted_flags += 1
                 stake = Decimal(0)
             if stake <= 0:

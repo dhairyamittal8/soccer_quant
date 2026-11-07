@@ -21,10 +21,12 @@ spends credits only on planned, budgeted fetches, each run once.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +36,7 @@ from soccer_quant.arbforge.fetcher.contract import check_odds
 from soccer_quant.arbforge.fetcher.normalize import normalize_events
 from soccer_quant.arbforge.fetcher.odds_api import PROVIDER_ID, OddsApiClient
 from soccer_quant.arbforge.fetcher.planner import (
+    MAX_SCORE_ATTEMPTS,
     FetchPlan,
     done_keys,
     due_fetches,
@@ -43,6 +46,7 @@ from soccer_quant.arbforge.fetcher.planner import (
     plan_fetches,
     sports_needing_events,
     sports_needing_scores,
+    stuck_events,
 )
 from soccer_quant.arbforge.fetcher.store import ingest_events, record_fetch
 from soccer_quant.arbforge.fetcher.sweep import SweepReport, odds_sweep, scores_sweep
@@ -148,6 +152,24 @@ def _record(
     return status
 
 
+@contextmanager
+def _tick_lock(db_path: Path) -> Iterator[bool]:
+    """Non-blocking exclusive lock next to the DB, so a slow tick and the next
+    cron tick never run the loop at the same time (review 4 #3)."""
+    lock_path = Path(f"{db_path}.tick.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def _tick(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
     """One cron tick of the whole paper loop (paper only; nothing is placed):
     kickoffs from the free events endpoint (every 6h) -> planned odds sweeps
@@ -159,7 +181,12 @@ def _tick(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSet
 
     stale = sports_needing_events(conn, settings.sports, now=utc_now())
     if stale:  # free endpoint: keeps the planner's kickoffs current
-        _events(client, conn, settings.model_copy(update={"sports": tuple(stale)}))
+        try:
+            _events(client, conn, settings.model_copy(update={"sports": tuple(stale)}))
+        except Exception as exc:  # a bad events payload must not stop the loop
+            print(
+                f"tick: events refresh failed ({type(exc).__name__}); continuing", file=sys.stderr
+            )
     status = _due(client, conn, settings)
     now = utc_now()
     result = scan(conn, settings, now=now)
@@ -170,10 +197,16 @@ def _tick(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSet
         report = scores_sweep(client, conn, settings.model_copy(update={"sports": tuple(sports)}))
         _print_report(report)
         status = 1 if report.stopped_on_reserve else 0
-    settled = settle_bets(conn, now=now)
+    settled = settle_bets(conn, now=utc_now())  # after the scores fetch, not before
+    stuck = stuck_events(conn, now=now)
     print(
         f"tick: flags new={logged.new_bets} closes={closing.captured} "
         f"(missing {closing.missing}) scores={','.join(sports) or '-'} settled={settled}"
+        + (
+            f" STUCK (no result after {MAX_SCORE_ATTEMPTS} tries)={','.join(stuck)}"
+            if stuck
+            else ""
+        )
         + (f" HALT: {result.halt}" if result.halt else "")
     )
     return status
@@ -224,7 +257,11 @@ def main(argv: Sequence[str] | None = None, *, http: HttpClient | None = None) -
         if args.command == "due":
             return _due(client, conn, settings)
         if args.command == "tick":
-            return _tick(client, conn, settings)
+            with _tick_lock(settings.db_path) as acquired:
+                if not acquired:
+                    print("tick: another tick is still running; skipped")
+                    return 0
+                return _tick(client, conn, settings)
         if args.command == "record":
             return _record(client, conn, settings, args.fixture_dir)
         sweep = odds_sweep if args.command == "odds" else scores_sweep

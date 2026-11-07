@@ -163,27 +163,65 @@ SCORES_LOOKBACK = timedelta(days=3)
 """The scores endpoint's `daysFrom` limit."""
 
 
+MAX_SCORE_ATTEMPTS = 6
+"""Scores calls per unresolved event before it's treated as stuck (postponed
+or abandoned) and stops costing credits; `doctor` shows it as unsettled."""
+
+
+def _unresolved(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, str, datetime]]:
+    return [
+        (r["event_id"], r["sport_key"], from_iso(r["commence_time"]))
+        for r in conn.execute(
+            """SELECT DISTINCT e.event_id, e.sport_key, e.commence_time FROM paper_bets b
+               JOIN events e ON e.event_id = b.event_id
+               LEFT JOIN results r ON r.event_id = e.event_id
+               WHERE r.event_id IS NULL AND e.commence_time < ? AND e.commence_time > ?
+               ORDER BY e.sport_key, e.commence_time""",
+            (to_iso(now - SETTLE_AFTER), to_iso(now - SCORES_LOOKBACK)),
+        )
+    ]
+
+
+def _score_fetches(conn: sqlite3.Connection, now: datetime) -> dict[str, list[datetime]]:
+    out: dict[str, list[datetime]] = {}
+    for r in conn.execute(
+        "SELECT sport_key, fetched_at FROM api_fetches WHERE endpoint = 'scores' "
+        "AND fetched_at > ?",
+        (to_iso(now - SCORES_LOOKBACK - SETTLE_AFTER),),
+    ):
+        out.setdefault(r["sport_key"], []).append(from_iso(r["fetched_at"]))
+    return out
+
+
+def stuck_events(conn: sqlite3.Connection, *, now: datetime) -> list[str]:
+    """Unresolved flagged events whose sport's scores were already fetched
+    `MAX_SCORE_ATTEMPTS` times since the match should have ended."""
+    fetches = _score_fetches(conn, now)
+    return [
+        event_id
+        for event_id, sport, kickoff in _unresolved(conn, now)
+        if sum(t > kickoff + SETTLE_AFTER for t in fetches.get(sport, [])) >= MAX_SCORE_ATTEMPTS
+    ]
+
+
 def sports_needing_scores(
     conn: sqlite3.Connection, *, now: datetime, min_interval: timedelta = timedelta(hours=1)
 ) -> list[str]:
     """Sports worth a (2-credit) scores call now: some flagged event kicked off
-    more than `SETTLE_AFTER` ago (within the endpoint's 3-day window) and has
-    no result yet, and the sport's scores weren't fetched in `min_interval`."""
-    rows = conn.execute(
-        """SELECT DISTINCT e.sport_key FROM paper_bets b
-           JOIN events e ON e.event_id = b.event_id
-           LEFT JOIN results r ON r.event_id = e.event_id
-           WHERE r.event_id IS NULL AND e.commence_time < ? AND e.commence_time > ?
-             AND NOT EXISTS (SELECT 1 FROM api_fetches f WHERE f.endpoint = 'scores'
-                             AND f.sport_key = e.sport_key AND f.fetched_at > ?)
-           ORDER BY e.sport_key""",
-        (
-            to_iso(now - SETTLE_AFTER),
-            to_iso(now - SCORES_LOOKBACK),
-            to_iso(now - min_interval),
-        ),
-    ).fetchall()
-    return [r["sport_key"] for r in rows]
+    more than `SETTLE_AFTER` ago (within the endpoint's 3-day window), has no
+    result yet and isn't stuck (review 4 #5: a never-completed match burned 2
+    credits an hour for 3 days), and the sport's scores weren't fetched in
+    `min_interval`."""
+    fetches = _score_fetches(conn, now)
+    stuck = set(stuck_events(conn, now=now))
+    out: list[str] = []
+    for event_id, sport, _kickoff in _unresolved(conn, now):
+        if event_id in stuck or sport in out:
+            continue
+        if any(t > now - min_interval for t in fetches.get(sport, [])):
+            continue
+        out.append(sport)
+    return out
 
 
 EVENTS_REFRESH = timedelta(hours=6)

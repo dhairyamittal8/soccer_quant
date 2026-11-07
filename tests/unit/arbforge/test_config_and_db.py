@@ -159,3 +159,38 @@ class TestTimestamps:
 
     def test_utc_now_is_aware(self) -> None:
         assert db.utc_now().tzinfo is not None
+
+
+def test_connect_does_not_rewrite_the_schema(tmp_path: Path) -> None:
+    """Review 4 #2: the view was dropped and re-created on every connect."""
+    path = tmp_path / "af.sqlite3"
+    db.connect(path).close()
+    first = db.connect(path)
+    cookie = first.execute("PRAGMA schema_version").fetchone()[0]
+    first.close()
+    second = db.connect(path)
+    assert second.execute("PRAGMA schema_version").fetchone()[0] == cookie
+
+
+def test_concurrent_connects_and_reads(tmp_path: Path) -> None:
+    import threading
+
+    path = tmp_path / "af.sqlite3"
+    db.connect(path).close()
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            for _ in range(20):
+                c = db.connect(path)
+                c.execute("SELECT COUNT(*) FROM effective_settlements").fetchone()
+                c.close()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []

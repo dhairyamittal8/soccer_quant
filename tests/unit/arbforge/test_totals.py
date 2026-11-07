@@ -136,3 +136,18 @@ def test_replay_settlement_and_clv() -> None:
 def test_unknown_model() -> None:
     with pytest.raises(ValueError, match="unknown totals"):
         totals_predictors(["xgb"])
+
+
+def test_totals_replay_applies_the_circuit_breaker(matches: list[HistoricalMatch]) -> None:
+    """Review 4 #4: live halts totals +EV too, so the replay must as well."""
+    from soccer_quant.arbforge.config import ArbForgeSettings
+    from soccer_quant.arbforge.models.totals import (
+        replay_totals,
+        run_totals_walk_forward,
+        totals_predictors,
+    )
+
+    result = run_totals_walk_forward(matches, totals_predictors(["poisson"]))
+    strict = ArbForgeSettings(drawdown_halt_fraction=0.02)
+    s = replay_totals("totals_poisson", result, "poisson", strict)
+    assert s.halted_flags > 0
