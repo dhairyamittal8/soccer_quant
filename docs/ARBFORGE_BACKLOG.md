@@ -29,6 +29,7 @@ only api.the-odds-api.com and (www.)football-data.co.uk.
 | 40 | `tick` refreshes kickoffs from the free events endpoint every 6h | done |
 | 41 | Fourth independent review round (code since round 3) | done |
 | 42 | First REAL-data backtest (football-data.co.uk, 5 leagues x 2021-22..2024-25) | done |
+| 43 | Long-history real backtest (2014-15..2024-25, 9 test seasons) | done |
 | 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | done |
 | 14 | Palpable-error guard: arb/EV legs far off consensus are flagged suspect (books void obvious errors) | done |
 | 15 | Backtest slippage stress (price worse by x% at placement) | done |
@@ -85,10 +86,22 @@ forecaster. Stand-alone models lose (ROI -11% to -32%, negative CLV). The
 market-blended models are the only promising strategy (154 bets, ROI +7.5%,
 CLV +0.2%, not significant). The Over/Under consensus +12.7% CLV is very
 likely an artifact of football-data's `Max` column.
-Longer history (2014-15 to 2024-25, 19,837 matches, 9 test seasons): the
-first two detached runs were killed silently (no traceback, most likely by
-session restarts); a third, tracked run started at 03:32 UTC. Its log is the
-`real_backtest_long.log` file in this session's scratchpad.
+Longer history (2014-15 to 2024-25, 19,837 matches, 16,166 test rows over
+9 test seasons, Bonferroni trials = 20): **four strategies pass every gate
+check** and are recorded as passing in this container's DB:
+consensus_ev (813 bets, ROI +7.4% [90% CI +1.2%, +13.9%], +5.3% at 2%
+slippage, CLV +5.6%, beat close 78%, max DD 19%), blend_elo and
+blend_dixon_coles (~1,107 bets, ROI +4.0% [-0.4%, +8.5%], CLV +4.1%, max DD
+45%), totals_consensus_ev (330 bets, ROI +19.2%, CLV +5.9%). Stand-alone
+models still fail (negative CLV, 86-95% drawdowns). Historical soft-book
+arbs: 394 of 16,166 matches, 7 alive after rounding.
+Caveats (read before trusting): (1) most of the edge is line shopping across
+five UK books priced days before kickoff (+6-8% over the median book); one
+or two US books live will give much less, and soft books limit winners;
+(2) totals_consensus_ev bets football-data's `Max` column, a best price
+across many books rather than one bettable book, so its pass is suspect;
+(3) the 2-season run (#42) did not pass, so the result depends on older
+seasons. Live sharp CLV on US books is the confirmation that counts.
 
 **What you still need to do (on your machine; this container is temporary):**
 1. `.env`: `SOCCER_QUANT_ARBFORGE__ODDS_API_KEY=...` (The Odds API takes the
@@ -151,3 +164,4 @@ session restarts); a third, tracked run started at 03:32 UTC. Its log is the
   - Historical soft-book 1X2 arbs: 1 in 3,504 matches, 0 alive after rounding.
   - Book softness: Interwetten and bet365 had the most +EV prices vs the Pinnacle close, but every book's mean EV at close is -6% to -7.5%.
   - Found and fixed on real data: `doctor` crashed on a DB missing the `effective_settlements` view (now a WARN; any normal command re-creates it).
+- 04:00 UTC: #43 long-history real backtest (9 test seasons): consensus_ev, blend_elo, blend_dixon_coles and totals_consensus_ev PASS the gate (Bonferroni 20). Caveats in the morning summary. Follow-up for the user to decide: drop `max` from SOFT_TOTALS_BOOKS so totals strategies bet only real books, then re-run.
