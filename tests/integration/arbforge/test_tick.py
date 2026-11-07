@@ -17,7 +17,7 @@ import pytest
 
 from soccer_quant.arbforge import db
 from soccer_quant.arbforge.fetcher.__main__ import main as fetcher
-from soccer_quant.arbforge.fetcher.planner import sports_needing_scores
+from soccer_quant.arbforge.fetcher.planner import sports_needing_events, sports_needing_scores
 from soccer_quant.data.providers.http import HttpResponse
 
 
@@ -124,16 +124,32 @@ def test_tick_fetches_scores_and_settles(
             "last_update": iso(now),
         }
     ]
-    http = Http([(scores, 390)])
+    event = {k: scores[0][k] for k in ("id", "sport_key", "commence_time")}
+    event |= {"home_team": "A", "away_team": "B"}
+    http = Http([([event], 400), (scores, 390)])
     assert fetcher(["tick"], http=http) == 0
-    assert http.paths == ["/sports/soccer_epl/scores"]
+    # Free events refresh first (none on record), then the 2-credit scores call.
+    assert http.paths == ["/sports/soccer_epl/events", "/sports/soccer_epl/scores"]
     out = capsys.readouterr().out
     assert "settled=1" in out
     conn = db.connect(path)
     assert conn.execute("SELECT result FROM effective_settlements").fetchone()["result"] == "win"
 
-    # Next tick: nothing due, nothing to settle, no paid call.
+    # Next tick: events are fresh, nothing due or to settle: no call at all.
     http2 = Http([])
     assert fetcher(["tick"], http=http2) == 0
     assert http2.paths == []
     assert "settled=0" in capsys.readouterr().out
+
+
+def test_events_refreshed_every_six_hours() -> None:
+    now = datetime(2026, 11, 7, 18, tzinfo=UTC)
+    conn = db.connect(":memory:")
+    sports = ("soccer_epl", "soccer_spain_la_liga")
+    assert sports_needing_events(conn, sports, now=now) == list(sports)
+    conn.execute(
+        "INSERT INTO api_fetches (fetched_at, endpoint, sport_key, status_code) VALUES (?,?,?,?)",
+        (db.to_iso(now - timedelta(hours=2)), "events", "soccer_epl", 200),
+    )
+    assert sports_needing_events(conn, sports, now=now) == ["soccer_spain_la_liga"]
+    assert sports_needing_events(conn, sports, now=now + timedelta(hours=5)) == list(sports)

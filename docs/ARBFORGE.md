@@ -72,7 +72,8 @@ gate row. Run the backtest with `--synthetic` for an offline smoke test
 
 ## Daily paper loop
 
-One cron line runs the whole loop: planned odds sweeps, scan and log, closing
+One cron line runs the whole loop: kickoff refresh from the free events
+endpoint (every 6 hours), planned odds sweeps, scan and log, closing
 lines, scores (only once a flagged match should be over, at most hourly per
 league) and settlement.
 
@@ -80,8 +81,7 @@ league) and settlement.
 */5 * * * * cd /path/to/soccer_quant && uv run python -m soccer_quant.arbforge.fetcher tick >> data/tick.log 2>&1
 ```
 
-Run `... arbforge.fetcher events` (free) a few times a day so the planner knows
-the kickoffs, and `... arbforge report` once a day. Each step also has its own
+Add `... arbforge report` once a day. Each step also has its own
 command:
 
 | Step | Command | Credits |

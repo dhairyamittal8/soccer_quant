@@ -25,6 +25,8 @@ and the backtest gate decides what is trusted. Network access is unchanged
 | 37 | Drawdown circuit breaker (live scanner + backtest replay, cooldown) | done |
 | 38 | Dashboard readiness panel (doctor checks) + circuit-breaker banner | done |
 | 39 | `fetcher tick`: whole paper loop in one cron command, credit-aware scores | done |
+| 40 | `tick` refreshes kickoffs from the free events endpoint every 6h | done |
+| 41 | Fourth independent review round (code since round 3) | todo |
 | 13 | Rolling CLV drift monitor (alert when recent CLV turns negative) | done |
 | 14 | Palpable-error guard: arb/EV legs far off consensus are flagged suspect (books void obvious errors) | done |
 | 15 | Backtest slippage stress (price worse by x% at placement) | done |
@@ -84,4 +86,5 @@ and the backtest gate decides what is trusted. Network access is unchanged
 - 20:40 UTC: #36 per-season ROI/CLV per strategy (1X2 and totals) with `losing k/n`; per-league lines got the same count. Synthetic: elo made 298 bets in 2021 and only 2 in 2022 (bankroll drawn down until stakes fell below the $1 minimum); consensus_ev +1% then -9% with steady +3.3% CLV (variance).
 - 21:33 UTC: #37 drawdown circuit breaker in `sizing/breaker.py`: +EV flags staked 0 while the bankroll is >30% below its peak; a 14-day cooldown then resets the peak (a halt that never lifted would freeze the paper bankroll forever: no stakes, no P&L). Same rule in the scanner (from `effective_settlements`, so corrections count), the daily report (warning) and the backtest replay (`halted=N` column), so live and backtest agree.
 - 22:30 UTC: #38 dashboard shows the doctor checks (no CSV parsing, no network on refresh) under the KPIs and a banner while the circuit breaker is on. Checked in Chromium (Playwright): renders, no console errors.
-- 23:20 UTC: #39 `fetcher tick` = due -> scan + log -> closing lines -> scores (2 credits/league, only when a flagged match kicked off >2.5h ago, <3 days, no result, not fetched in the last hour) -> settle. Cron line in ARBFORGE.md.
+- 23:12 UTC: #39 `fetcher tick` = due -> scan + log -> closing lines -> scores (2 credits/league, only when a flagged match kicked off >2.5h ago, <3 days, no result, not fetched in the last hour) -> settle. Cron line in ARBFORGE.md.
+- 23:58 UTC: #40 `tick` calls the free events endpoint for any league not refreshed in 6h, so one cron line covers the whole loop (plus `arbforge report` daily).

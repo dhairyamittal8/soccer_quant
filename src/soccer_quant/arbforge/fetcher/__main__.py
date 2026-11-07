@@ -41,6 +41,7 @@ from soccer_quant.arbforge.fetcher.planner import (
     last_credits_remaining,
     mark_ran,
     plan_fetches,
+    sports_needing_events,
     sports_needing_scores,
 )
 from soccer_quant.arbforge.fetcher.store import ingest_events, record_fetch
@@ -149,13 +150,16 @@ def _record(
 
 def _tick(client: OddsApiClient, conn: sqlite3.Connection, settings: ArbForgeSettings) -> int:
     """One cron tick of the whole paper loop (paper only; nothing is placed):
-    planned odds sweeps -> scan + log flags -> closing lines -> scores (only
-    when unsettled flagged matches should be over, at most hourly per league)
-    -> settle."""
+    kickoffs from the free events endpoint (every 6h) -> planned odds sweeps
+    -> scan + log flags -> closing lines -> scores (only when unsettled
+    flagged matches should be over, at most hourly per league) -> settle."""
     from soccer_quant.arbforge.__main__ import EV_METHOD_NAME, gate_passed
     from soccer_quant.arbforge.paper import capture_closing_lines, log_scan, settle_bets
     from soccer_quant.arbforge.scanner import scan
 
+    stale = sports_needing_events(conn, settings.sports, now=utc_now())
+    if stale:  # free endpoint: keeps the planner's kickoffs current
+        _events(client, conn, settings.model_copy(update={"sports": tuple(stale)}))
     status = _due(client, conn, settings)
     now = utc_now()
     result = scan(conn, settings, now=now)

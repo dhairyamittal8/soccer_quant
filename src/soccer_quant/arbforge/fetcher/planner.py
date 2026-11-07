@@ -184,3 +184,23 @@ def sports_needing_scores(
         ),
     ).fetchall()
     return [r["sport_key"] for r in rows]
+
+
+EVENTS_REFRESH = timedelta(hours=6)
+"""How often `tick` refreshes kickoffs from the free events endpoint."""
+
+
+def sports_needing_events(
+    conn: sqlite3.Connection, sports: tuple[str, ...], *, now: datetime
+) -> list[str]:
+    """Configured sports whose last events fetch is older than `EVENTS_REFRESH`
+    (or never happened). Events cost no credits, but are still rate-limited."""
+    recent = {
+        r["sport_key"]
+        for r in conn.execute(
+            "SELECT DISTINCT sport_key FROM api_fetches WHERE endpoint = 'events' "
+            "AND fetched_at > ?",
+            (to_iso(now - EVENTS_REFRESH),),
+        )
+    }
+    return [s for s in sports if s not in recent]
