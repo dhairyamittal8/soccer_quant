@@ -70,6 +70,16 @@ def _schema(conn: sqlite3.Connection | None) -> Check:
         return Check("db schema", FAIL, f"unreadable: {exc}", "is this an ArbForge database?")
     version = None if row is None else row["version"]
     if version == SCHEMA_VERSION:
+        has_view = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'effective_settlements'"
+        ).fetchone()
+        if not has_view:  # created on connect; doctor itself never writes
+            return Check(
+                "db schema",
+                WARN,
+                f"version {version}, but the effective_settlements view is missing",
+                "any arbforge or fetcher command re-creates it",
+            )
         return Check("db schema", OK, f"version {version}")
     return Check(
         "db schema",

@@ -131,3 +131,21 @@ def test_open_readonly_escapes_odd_paths(tmp_path: Path) -> None:
     with pytest.raises(Exception, match="readonly"):
         conn.execute("DELETE FROM api_fetches")
     assert open_readonly(Path(":memory:")) is None
+
+
+def test_missing_view_is_a_warning_not_a_crash(tmp_path: Path) -> None:
+    """Found on real data: a DB without the view crashed doctor's ledger check."""
+    import sqlite3
+
+    from soccer_quant.arbforge.doctor import open_readonly
+
+    path = tmp_path / "af.sqlite3"
+    db.connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute("DROP VIEW effective_settlements")
+    raw.commit()
+    raw.close()
+    conn = open_readonly(path)
+    checks = diagnose(conn, ArbForgeSettings(), now=NOW, data_dir=tmp_path)
+    assert by_name(checks)["db schema"] == WARN
+    assert "paper ledger" not in by_name(checks)
