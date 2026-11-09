@@ -338,6 +338,27 @@ def migrate(conn: sqlite3.Connection) -> None:
     _ensure_flag_unique_index(conn)
 
 
+def dump_sql(conn: sqlite3.Connection) -> str:
+    """The whole database as SQL text (tables, rows, indexes, triggers,
+    views): diff-friendly, so a ledger kept in git grows by its changes."""
+    return "\n".join(conn.iterdump()) + "\n"
+
+
+def restore_sql(path: Path | str, sql: str) -> None:
+    """Rebuild a database file from `dump_sql` output. Refuses to touch an
+    existing file: the ledger is append-only, so a restore never overwrites."""
+    target = Path(path)
+    if target.exists():
+        raise FileExistsError(f"{target} exists; refusing to overwrite a ledger")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target))
+    try:
+        conn.executescript(sql)
+    finally:
+        conn.close()
+    connect(target).close()  # migrate to the current schema
+
+
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Commit on success and roll back on error."""

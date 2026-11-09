@@ -200,3 +200,19 @@ def test_failed_due_sweep_is_retried(
     assert main(["due"], http=retry) == 0
     assert len(retry.calls) == 1  # still due: retried
     capsys.readouterr()
+
+
+def test_closing_lead_follows_settings_for_hourly_runs() -> None:
+    """Hourly scheduled ticks need a closing window longer than an hour."""
+    ko = NOW + timedelta(hours=2)
+    hourly = ArbForgeSettings(sports=("soccer_epl",), closing_lead_minutes=65)
+    plan = plan_fetches({"soccer_epl": [ko]}, now=NOW, settings=hourly, credits_remaining=None)
+    closing = [f for f in plan.fetches if f.kind == "closing"]
+    assert [f.at for f in closing] == [ko - timedelta(minutes=65)]
+    default = plan_fetches(
+        {"soccer_epl": [ko]},
+        now=NOW,
+        settings=ArbForgeSettings(sports=("soccer_epl",)),
+        credits_remaining=None,
+    )
+    assert [f.at for f in default.fetches if f.kind == "closing"] == [ko - timedelta(minutes=5)]

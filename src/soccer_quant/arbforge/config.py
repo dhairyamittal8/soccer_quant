@@ -121,6 +121,10 @@ class ArbForgeSettings(BaseModel):
     """Books needed for the fallback consensus when no sharp book quotes the
     market."""
     max_quote_age_minutes: int = Field(default=30, ge=1)
+    closing_lead_minutes: int = Field(default=5, ge=1, le=180)
+    """How long before a kickoff cluster the closing sweep is due. It must be
+    longer than the interval between `fetcher tick` runs, or a run can miss
+    the window: 5 for a 5-minute cron, 65 for an hourly scheduled run."""
 
     min_credits_reserve: int = Field(default=50, ge=0)
     """Refuse further odds calls once `x-requests-remaining` drops below this."""

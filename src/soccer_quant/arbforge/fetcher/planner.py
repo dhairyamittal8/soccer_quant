@@ -67,7 +67,7 @@ def plan_fetches(
     credits_remaining: int | None,
     done: set[tuple[str, str, str]] | None = None,
     horizon: timedelta = timedelta(hours=48),
-    closing_lead: timedelta = timedelta(minutes=5),
+    closing_lead: timedelta | None = None,
     prematch_lead: timedelta = timedelta(hours=6),
     cluster_gap: timedelta = timedelta(minutes=45),
 ) -> FetchPlan:
@@ -78,6 +78,8 @@ def plan_fetches(
     (`(sport, kind, iso planned time)` already run), are neither planned nor
     charged to the budget."""
     done = done or set()
+    if closing_lead is None:
+        closing_lead = timedelta(minutes=settings.closing_lead_minutes)
     cost = len(settings.markets) * settings.book_groups
     closing: list[PlannedFetch] = []
     prematch: list[PlannedFetch] = []

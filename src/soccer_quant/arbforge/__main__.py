@@ -10,6 +10,8 @@
 - `export`: write the full ledger to `data/exports/ledger.csv`.
 - `correct`: supersede a wrong settlement with a new, reasoned row
   (`--bet-id N --result win|loss|push|void --reason "..."`); nothing is edited.
+- `dump --file F` / `restore --file F`: the ledger as SQL text, so a
+  scheduled cloud run can keep it on a git branch (restore never overwrites).
 - `doctor`: read-only readiness check (key set, schema, history CSVs, odds
   freshness, credits, gate, ledger gaps; `--network` probes the data hosts).
 - `verify`: replay every staked paper bet through a NautilusTrader backtest
@@ -96,6 +98,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "export",
             "doctor",
             "correct",
+            "dump",
+            "restore",
         ],
     )
     parser.add_argument(
@@ -109,6 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path("data/football_data"),
         help="doctor: where the football-data.co.uk CSVs live",
     )
+    parser.add_argument("--file", type=Path, help="dump: write SQL here; restore: read it")
     parser.add_argument("--bet-id", type=int, help="correct: the bet to re-settle")
     parser.add_argument("--result", choices=["win", "loss", "push", "void"], help="correct")
     parser.add_argument("--reason", help="correct: why (required, kept in the ledger)")
@@ -119,8 +124,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     now = utc_now()
     if args.command == "doctor":
         return _doctor(settings, now=now, data_dir=args.data_dir, network=args.network)
+    if args.command in ("dump", "restore") and args.file is None:
+        parser.error(f"{args.command} needs --file")
+    if args.command == "restore":
+        from soccer_quant.arbforge.db import restore_sql
+
+        restore_sql(settings.db_path, args.file.read_text())
+        print(f"restored {settings.db_path} from {args.file}")
+        return 0
     conn = connect(settings.db_path)
     try:
+        if args.command == "dump":
+            from soccer_quant.arbforge.db import dump_sql
+
+            args.file.write_text(dump_sql(conn))
+            print(f"dumped {settings.db_path} to {args.file}")
+            return 0
         if args.command == "correct":
             from soccer_quant.arbforge.paper import correct_settlement
 

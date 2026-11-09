@@ -81,7 +81,19 @@ league) and settlement.
 */5 * * * * cd /path/to/soccer_quant && uv run python -m soccer_quant.arbforge.fetcher tick >> data/tick.log 2>&1
 ```
 
-Add `... arbforge report` once a day. Each step also has its own
+Add `... arbforge report` once a day.
+
+### Running it in the cloud instead (no machine of yours needed)
+
+A scheduled task can start a fresh Claude Code cloud session every hour in
+the `soccer_quant` environment (its network allows only the Odds API and
+football-data.co.uk, and its proxy injects your Odds API key into the
+`x-api-key` header, so the key is never in code, files or chat). Each run
+executes `scripts/arbforge_cloud_tick.sh`: it restores the paper ledger from
+the `arbforge-ledger` branch (`ledger.sql`, SQL text), runs one
+`fetcher tick` with `CLOSING_LEAD_MINUTES=65` (so an hourly run never misses
+a closing sweep), writes the daily report, and pushes the ledger back.
+`arbforge dump --file` / `arbforge restore --file` move the ledger in and out. Each step also has its own
 command:
 
 | Step | Command | Credits |
