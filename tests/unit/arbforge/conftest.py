@@ -26,6 +26,7 @@ class FakeHttp:
 
     script: list[tuple[int, Any, int | None]]
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    headers: list[dict[str, str]] = field(default_factory=list)
 
     def get(
         self,
@@ -36,6 +37,7 @@ class FakeHttp:
     ) -> HttpResponse:
         params = dict(params or {})
         self.calls.append((url, params))
+        self.headers.append(dict(headers or {}))
         status, body, remaining = self.script.pop(0)
         content = body if isinstance(body, bytes) else json.dumps(body).encode()
         hdrs = {"x-requests-used": "10", "x-requests-last": "2"}

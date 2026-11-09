@@ -60,7 +60,8 @@ class TestClient:
         assert url == f"{ODDS_API_BASE_URL}/sports/soccer_epl/odds"
         assert params["oddsFormat"] == "decimal"
         assert params["bookmakers"] == "draftkings,pinnacle"
-        assert params["apiKey"] == KEY
+        assert "apiKey" not in params  # the key goes in a header, never the URL
+        assert http.headers[0] == {"x-api-key": KEY}
         assert KEY not in result.url
         assert result.usage.remaining == 480
         assert result.usage.used == 10

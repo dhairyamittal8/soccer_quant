@@ -3,7 +3,10 @@
 CLAUDE.md hard rules enforced here:
 
 - The only host is `config.ODDS_API_BASE_URL`, a constant.
-- The key travels as the `apiKey` query parameter (the API's own scheme).
+- The key travels in the `x-api-key` request header (the API accepts it
+  there as well as in the `apiKey` query parameter), so it never appears
+  in a URL. That also lets a network proxy inject the real key, so the
+  process itself can run with a placeholder.
   It is never logged, and `redact_url` scrubs it from any URL this module
   surfaces (for example the response URL the transport reports back).
 - The credit reserve is a hard stop: a paid call is refused with
@@ -147,7 +150,7 @@ class OddsApiClient:
     def _get(self, endpoint: str, sport_key: str, path: str, params: dict[str, str]) -> ApiResult:
         url = f"{ODDS_API_BASE_URL}{path}"
         response = self._http.get(
-            url, params={**params, "apiKey": self._api_key.get_secret_value()}
+            url, params=params, headers={"x-api-key": self._api_key.get_secret_value()}
         )
         usage = CreditUsage.from_headers(response.headers)
         if usage.remaining is not None:
