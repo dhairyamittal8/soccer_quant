@@ -181,6 +181,7 @@ CREATE TABLE bet_closing_lines (
     closing_fair_probability REAL,
     captured_at   TEXT NOT NULL
 );
+INSERT INTO "bet_closing_lines" VALUES(5,'3.3',2.88478094974462029e-01,'2026-11-21T18:18:27.027614+00:00');
 INSERT INTO "bet_closing_lines" VALUES(6,'6.5',1.47409440713694411e-01,'2026-11-21T16:18:02.506558+00:00');
 CREATE TABLE bet_settlement_corrections (
     correction_id INTEGER PRIMARY KEY AUTOINCREMENT,
