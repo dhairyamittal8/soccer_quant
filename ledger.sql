@@ -132,6 +132,7 @@ INSERT INTO "api_fetches" VALUES(119,'2026-11-21T19:18:28.256907+00:00','odds','
 INSERT INTO "api_fetches" VALUES(120,'2026-11-21T19:18:28.373559+00:00','odds','soccer_italy_serie_a',200,48,452,2,17);
 INSERT INTO "api_fetches" VALUES(121,'2026-11-21T19:18:28.492266+00:00','odds','soccer_spain_la_liga',200,50,450,2,17);
 INSERT INTO "api_fetches" VALUES(122,'2026-11-21T19:18:28.665274+00:00','scores','soccer_france_ligue_one',200,52,448,2,2);
+INSERT INTO "api_fetches" VALUES(123,'2026-11-21T20:18:27.303240+00:00','scores','soccer_spain_la_liga',200,54,446,2,4);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -201,6 +202,7 @@ CREATE TABLE bet_settlements (
     pnl        TEXT NOT NULL,
     settled_at TEXT NOT NULL
 );
+INSERT INTO "bet_settlements" VALUES(5,'win','0.0','2026-11-21T20:18:27.306136+00:00');
 INSERT INTO "bet_settlements" VALUES(6,'loss','0','2026-11-21T19:18:28.668431+00:00');
 CREATE TABLE events (
     event_id      TEXT PRIMARY KEY,
@@ -17313,6 +17315,10 @@ CREATE TABLE results (
 );
 INSERT INTO "results" VALUES('5dcc9d2b0da87770a4f49e924275be39',3,1,'2026-11-21T19:18:28.665274+00:00');
 INSERT INTO "results" VALUES('651c1847b5cdcc85e60a140edd2282c4',2,3,'2026-11-21T19:18:28.665274+00:00');
+INSERT INTO "results" VALUES('dcee36f9b8a9989972b6d4ddde76c4c7',0,1,'2026-11-21T20:18:27.303240+00:00');
+INSERT INTO "results" VALUES('9881e56a732493272e688663b26cd37f',3,1,'2026-11-21T20:18:27.303240+00:00');
+INSERT INTO "results" VALUES('ebe638278f4d70eaf211ad5be9795fa0',0,1,'2026-11-21T20:18:27.303240+00:00');
+INSERT INTO "results" VALUES('1bb4951d418dcb641c608e085b87a1c3',1,1,'2026-11-21T20:18:27.303240+00:00');
 CREATE TABLE schema_version (
     version INTEGER NOT NULL
 );
@@ -17355,7 +17361,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',122);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',123);
 INSERT INTO "sqlite_sequence" VALUES('quotes',8438);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',8);
 COMMIT;
