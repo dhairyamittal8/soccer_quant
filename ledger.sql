@@ -133,6 +133,12 @@ INSERT INTO "api_fetches" VALUES(120,'2026-11-21T19:18:28.373559+00:00','odds','
 INSERT INTO "api_fetches" VALUES(121,'2026-11-21T19:18:28.492266+00:00','odds','soccer_spain_la_liga',200,50,450,2,17);
 INSERT INTO "api_fetches" VALUES(122,'2026-11-21T19:18:28.665274+00:00','scores','soccer_france_ligue_one',200,52,448,2,2);
 INSERT INTO "api_fetches" VALUES(123,'2026-11-21T20:18:27.303240+00:00','scores','soccer_spain_la_liga',200,54,446,2,4);
+INSERT INTO "api_fetches" VALUES(124,'2026-11-22T00:17:56.155951+00:00','events','soccer_epl',200,54,446,0,22);
+INSERT INTO "api_fetches" VALUES(125,'2026-11-22T00:17:56.237896+00:00','events','soccer_spain_la_liga',200,54,446,0,15);
+INSERT INTO "api_fetches" VALUES(126,'2026-11-22T00:17:56.326873+00:00','events','soccer_germany_bundesliga',200,54,446,0,11);
+INSERT INTO "api_fetches" VALUES(127,'2026-11-22T00:17:56.413683+00:00','events','soccer_italy_serie_a',200,54,446,0,16);
+INSERT INTO "api_fetches" VALUES(128,'2026-11-22T00:17:56.496721+00:00','events','soccer_france_ligue_one',200,54,446,0,12);
+INSERT INTO "api_fetches" VALUES(129,'2026-11-22T00:17:56.582026+00:00','events','soccer_uefa_champs_league',200,54,446,0,18);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -325,6 +331,15 @@ INSERT INTO "events" VALUES('99459b90f3e732106e09585bf94b36b4','soccer_uefa_cham
 INSERT INTO "events" VALUES('49c66d76bc4085e63a181179cc47ef4d','soccer_uefa_champs_league','2026-11-25T20:00:00+00:00','Shakhtar Donetsk','Fenerbahce');
 INSERT INTO "events" VALUES('e7e64568f6af00d395a3fdfc27de8ae3','soccer_uefa_champs_league','2026-11-25T20:00:00+00:00','Inter Milan','VfB Stuttgart');
 INSERT INTO "events" VALUES('01a61442fe04f8751b62eb251f234079','soccer_uefa_champs_league','2026-11-25T20:00:00+00:00','Sporting Lisbon','Manchester United');
+INSERT INTO "events" VALUES('836ad618789e171f7357649ce8e62b49','soccer_epl','2026-12-02T19:30:00+00:00','Chelsea','Crystal Palace');
+INSERT INTO "events" VALUES('4bd9a6fe4abb6774b3e8700b3dbe8d00','soccer_epl','2026-12-02T19:30:00+00:00','Hull City','Nottingham Forest');
+INSERT INTO "events" VALUES('10abd18165c999264777913e42c9f96c','soccer_epl','2026-12-02T19:30:00+00:00','Manchester City','Leeds United');
+INSERT INTO "events" VALUES('9629fcc970336d106d144eaa25cec853','soccer_epl','2026-12-02T19:30:00+00:00','Liverpool','Sunderland');
+INSERT INTO "events" VALUES('5f5235df01a384e23ff224101ff175e1','soccer_epl','2026-12-02T20:15:00+00:00','Brentford','Arsenal');
+INSERT INTO "events" VALUES('2198fb9aab762e9e1c8c6af4113a1d31','soccer_epl','2026-12-02T20:15:00+00:00','Aston Villa','Everton');
+INSERT INTO "events" VALUES('28546d4aefd5efb320c2d2ceee11b66d','soccer_epl','2026-12-02T20:15:00+00:00','Bournemouth','Brighton and Hove Albion');
+INSERT INTO "events" VALUES('0c405290d0f977236962e55ba90c2c04','soccer_epl','2026-12-02T20:15:00+00:00','Newcastle United','Manchester United');
+INSERT INTO "events" VALUES('0c1ccc010b185ada698661a21316696c','soccer_epl','2026-12-03T20:00:00+00:00','Tottenham Hotspur','Fulham');
 CREATE TABLE model_gate_results (
     gate_id      INTEGER PRIMARY KEY AUTOINCREMENT,
     evaluated_at TEXT NOT NULL,
@@ -17361,7 +17376,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',123);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',129);
 INSERT INTO "sqlite_sequence" VALUES('quotes',8438);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',8);
 COMMIT;
