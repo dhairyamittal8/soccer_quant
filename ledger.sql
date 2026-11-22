@@ -173,6 +173,10 @@ INSERT INTO "api_fetches" VALUES(160,'2026-11-22T18:18:06.945395+00:00','events'
 INSERT INTO "api_fetches" VALUES(161,'2026-11-22T19:17:56.425983+00:00','odds','soccer_france_ligue_one',200,90,410,2,11);
 INSERT INTO "api_fetches" VALUES(162,'2026-11-22T19:17:56.534253+00:00','odds','soccer_italy_serie_a',200,92,408,2,12);
 INSERT INTO "api_fetches" VALUES(163,'2026-11-22T19:17:56.630190+00:00','odds','soccer_spain_la_liga',200,94,406,2,13);
+INSERT INTO "api_fetches" VALUES(164,'2026-11-22T20:18:24.743473+00:00','events','soccer_germany_bundesliga',200,94,406,0,9);
+INSERT INTO "api_fetches" VALUES(165,'2026-11-22T20:18:24.828691+00:00','events','soccer_italy_serie_a',200,94,406,0,12);
+INSERT INTO "api_fetches" VALUES(166,'2026-11-22T20:18:24.921260+00:00','events','soccer_france_ligue_one',200,94,406,0,11);
+INSERT INTO "api_fetches" VALUES(167,'2026-11-22T20:18:25.002470+00:00','events','soccer_uefa_champs_league',200,94,406,0,18);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -228,6 +232,7 @@ CREATE TABLE bet_closing_lines (
 );
 INSERT INTO "bet_closing_lines" VALUES(5,'3.3',2.88478094974462029e-01,'2026-11-21T18:18:27.027614+00:00');
 INSERT INTO "bet_closing_lines" VALUES(6,'6.5',1.47409440713694411e-01,'2026-11-21T16:18:02.506558+00:00');
+INSERT INTO "bet_closing_lines" VALUES(12,'7.0',1.47815197745544801e-01,'2026-11-22T20:18:25.005308+00:00');
 CREATE TABLE bet_settlement_corrections (
     correction_id INTEGER PRIMARY KEY AUTOINCREMENT,
     bet_id        INTEGER NOT NULL REFERENCES bet_settlements(bet_id),
@@ -28379,7 +28384,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',163);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',167);
 INSERT INTO "sqlite_sequence" VALUES('quotes',13910);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',12);
 COMMIT;
