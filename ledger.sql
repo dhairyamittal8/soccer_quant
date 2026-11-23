@@ -195,6 +195,10 @@ INSERT INTO "api_fetches" VALUES(182,'2026-11-23T13:18:34.677716+00:00','events'
 INSERT INTO "api_fetches" VALUES(183,'2026-11-23T14:18:50.117087+00:00','odds','soccer_italy_serie_a',200,98,402,2,21);
 INSERT INTO "api_fetches" VALUES(184,'2026-11-23T14:18:50.226614+00:00','odds','soccer_epl',200,100,400,2,21);
 INSERT INTO "api_fetches" VALUES(185,'2026-11-23T14:18:50.381489+00:00','odds','soccer_spain_la_liga',200,102,398,2,23);
+INSERT INTO "api_fetches" VALUES(186,'2026-11-23T16:18:18.053349+00:00','events','soccer_germany_bundesliga',200,102,398,0,18);
+INSERT INTO "api_fetches" VALUES(187,'2026-11-23T16:18:18.127847+00:00','events','soccer_italy_serie_a',200,102,398,0,21);
+INSERT INTO "api_fetches" VALUES(188,'2026-11-23T16:18:18.202027+00:00','events','soccer_france_ligue_one',200,102,398,0,18);
+INSERT INTO "api_fetches" VALUES(189,'2026-11-23T16:18:18.284787+00:00','events','soccer_uefa_champs_league',200,102,398,0,18);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -30714,7 +30718,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',185);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',189);
 INSERT INTO "sqlite_sequence" VALUES('quotes',15040);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',13);
 COMMIT;
