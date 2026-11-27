@@ -299,6 +299,8 @@ INSERT INTO "api_fetches" VALUES(286,'2026-11-27T14:18:05.325567+00:00','odds','
 INSERT INTO "api_fetches" VALUES(287,'2026-11-27T14:18:05.442093+00:00','odds','soccer_italy_serie_a',200,130,370,2,20);
 INSERT INTO "api_fetches" VALUES(288,'2026-11-27T14:18:05.606399+00:00','odds','soccer_epl',200,132,368,2,20);
 INSERT INTO "api_fetches" VALUES(289,'2026-11-27T14:18:05.764520+00:00','odds','soccer_spain_la_liga',200,134,366,2,22);
+INSERT INTO "api_fetches" VALUES(290,'2026-11-27T15:18:10.298283+00:00','events','soccer_epl',200,134,366,0,20);
+INSERT INTO "api_fetches" VALUES(291,'2026-11-27T15:18:10.449749+00:00','events','soccer_spain_la_liga',200,134,366,0,22);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -40340,7 +40342,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',289);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',291);
 INSERT INTO "sqlite_sequence" VALUES('quotes',19769);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',19);
 COMMIT;
