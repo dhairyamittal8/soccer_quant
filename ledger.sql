@@ -344,6 +344,9 @@ INSERT INTO "api_fetches" VALUES(331,'2026-11-28T17:17:37.744912+00:00','odds','
 INSERT INTO "api_fetches" VALUES(332,'2026-11-28T17:17:37.904743+00:00','odds','soccer_germany_bundesliga',200,172,328,2,13);
 INSERT INTO "api_fetches" VALUES(333,'2026-11-28T17:17:38.021409+00:00','odds','soccer_spain_la_liga',200,174,326,2,20);
 INSERT INTO "api_fetches" VALUES(334,'2026-11-28T17:17:38.389528+00:00','scores','soccer_italy_serie_a',200,176,324,2,2);
+INSERT INTO "api_fetches" VALUES(335,'2026-11-28T18:18:04.836675+00:00','events','soccer_epl',200,176,324,0,17);
+INSERT INTO "api_fetches" VALUES(336,'2026-11-28T18:18:04.920125+00:00','events','soccer_spain_la_liga',200,176,324,0,19);
+INSERT INTO "api_fetches" VALUES(337,'2026-11-28T18:18:05.321342+00:00','scores','soccer_epl',200,178,322,2,3);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -397,6 +400,8 @@ CREATE TABLE bet_closing_lines (
     closing_fair_probability REAL,
     captured_at   TEXT NOT NULL
 );
+INSERT INTO "bet_closing_lines" VALUES(1,'6.75',1.28371443075099039e-01,'2026-11-28T18:18:04.923750+00:00');
+INSERT INTO "bet_closing_lines" VALUES(4,'6.75',1.28371443075099039e-01,'2026-11-28T18:18:04.923750+00:00');
 INSERT INTO "bet_closing_lines" VALUES(5,'3.3',2.88478094974462029e-01,'2026-11-21T18:18:27.027614+00:00');
 INSERT INTO "bet_closing_lines" VALUES(6,'6.5',1.47409440713694411e-01,'2026-11-21T16:18:02.506558+00:00');
 INSERT INTO "bet_closing_lines" VALUES(11,'6.25',1.31587020421790629e-01,'2026-11-28T14:17:50.794270+00:00');
@@ -429,6 +434,8 @@ INSERT INTO "bet_settlements" VALUES(14,'win','0.00','2026-11-25T23:17:32.937286
 INSERT INTO "bet_settlements" VALUES(15,'win','0.0','2026-11-25T23:17:32.937286+00:00');
 INSERT INTO "bet_settlements" VALUES(16,'loss','0','2026-11-24T23:18:06.729920+00:00');
 INSERT INTO "bet_settlements" VALUES(17,'loss','0','2026-11-24T23:18:06.729920+00:00');
+INSERT INTO "bet_settlements" VALUES(20,'win','0.0','2026-11-28T18:18:05.323507+00:00');
+INSERT INTO "bet_settlements" VALUES(21,'win','0.0','2026-11-28T18:18:05.323507+00:00');
 CREATE TABLE events (
     event_id      TEXT PRIMARY KEY,
     sport_key     TEXT NOT NULL,
@@ -55033,6 +55040,9 @@ INSERT INTO "results" VALUES('99459b90f3e732106e09585bf94b36b4',0,3,'2026-11-25T
 INSERT INTO "results" VALUES('49c66d76bc4085e63a181179cc47ef4d',0,1,'2026-11-25T23:17:32.932635+00:00');
 INSERT INTO "results" VALUES('e9a663f13e7503c0ac20a54804338b60',0,0,'2026-11-28T17:17:38.389528+00:00');
 INSERT INTO "results" VALUES('af3432ca724da03d38f0ff4e62045e4c',3,0,'2026-11-28T17:17:38.389528+00:00');
+INSERT INTO "results" VALUES('40d95e660c301c2d8a5a7a6317017b65',3,2,'2026-11-28T18:18:05.321342+00:00');
+INSERT INTO "results" VALUES('ab87184803a63f7b679f1d12b01c3271',0,4,'2026-11-28T18:18:05.321342+00:00');
+INSERT INTO "results" VALUES('0bc17a3c7d8153e72b94688960cc603a',3,0,'2026-11-28T18:18:05.321342+00:00');
 CREATE TABLE schema_version (
     version INTEGER NOT NULL
 );
@@ -55075,7 +55085,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',334);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',337);
 INSERT INTO "sqlite_sequence" VALUES('quotes',27099);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',23);
 COMMIT;
