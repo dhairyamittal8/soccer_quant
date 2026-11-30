@@ -425,6 +425,12 @@ INSERT INTO "api_fetches" VALUES(412,'2026-11-30T14:17:51.589694+00:00','odds','
 INSERT INTO "api_fetches" VALUES(413,'2026-11-30T17:17:41.450671+00:00','odds','soccer_italy_serie_a',200,246,254,2,22);
 INSERT INTO "api_fetches" VALUES(414,'2026-11-30T19:17:47.698569+00:00','odds','soccer_italy_serie_a',200,248,252,2,22);
 INSERT INTO "api_fetches" VALUES(415,'2026-11-30T19:17:47.813699+00:00','odds','soccer_spain_la_liga',200,250,250,2,23);
+INSERT INTO "api_fetches" VALUES(416,'2026-11-30T20:18:20.491434+00:00','events','soccer_epl',200,250,250,0,20);
+INSERT INTO "api_fetches" VALUES(417,'2026-11-30T20:18:20.580602+00:00','events','soccer_spain_la_liga',200,250,250,0,23);
+INSERT INTO "api_fetches" VALUES(418,'2026-11-30T20:18:20.706854+00:00','events','soccer_germany_bundesliga',200,250,250,0,18);
+INSERT INTO "api_fetches" VALUES(419,'2026-11-30T20:18:20.795329+00:00','events','soccer_italy_serie_a',200,250,250,0,21);
+INSERT INTO "api_fetches" VALUES(420,'2026-11-30T20:18:20.917299+00:00','events','soccer_france_ligue_one',200,250,250,0,18);
+INSERT INTO "api_fetches" VALUES(421,'2026-11-30T20:18:21.055906+00:00','events','soccer_uefa_champs_league',200,250,250,0,18);
 CREATE TABLE backtest_trials (
     trial_id         INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at           TEXT NOT NULL,
@@ -73853,7 +73859,7 @@ CREATE UNIQUE INDEX ux_paper_bets_flag ON paper_bets (kind, group_id, bookmaker,
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('backtest_trials',40);
 INSERT INTO "sqlite_sequence" VALUES('model_gate_results',20);
-INSERT INTO "sqlite_sequence" VALUES('api_fetches',415);
+INSERT INTO "sqlite_sequence" VALUES('api_fetches',421);
 INSERT INTO "sqlite_sequence" VALUES('quotes',36378);
 INSERT INTO "sqlite_sequence" VALUES('paper_bets',35);
 COMMIT;
