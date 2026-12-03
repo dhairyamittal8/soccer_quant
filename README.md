@@ -89,6 +89,34 @@ predicting something trivial or leaking the future. This study reports proper sc
 rules against the hardest benchmark there is, with confidence intervals, a fixed
 validation/test split and its caveats written down.
 
+## Live
+
+`make live` prices upcoming fixtures with everything known today, using only free data:
+
+- **Prices and results:** football-data.co.uk's current-season results and `fixtures.csv`
+  (upcoming matches with prices from ~10 bookmakers plus **Betfair Exchange**, refreshed
+  several times a week). No key needed.
+- **Team news:** the Fantasy Premier League API's live injury and suspension flags, with the
+  time each story broke (Premier League). No key needed.
+- **Real-time odds (optional):** a free [The Odds API](https://the-odds-api.com) key in `.env`
+  as `SOCCER_QUANT_ODDS_API_KEY` overlays prices that are minutes old (about 25 refreshes a
+  month on the free tier).
+
+The board's fair price is Betfair Exchange's de-vigged price adjusted for team news, and it
+flags bets where a bookmaker's price beats that fair price by more than 6% (odds ≤ 5), the
+rule chosen on 2016-19 data. **Forward test** on 2025-26, a season no choice was tuned on,
+scored against Betfair's closing price:
+
+| | Bets | Mean CLV vs Betfair close (95% CI) | Beat the close |
+|:---|---:|:---|---:|
+| Line shopping vs Betfair, 2025-26 | 9 | +3.4% [−4.2%, +9.8%] | 78% |
+| Line shopping vs Betfair, 2026-27 to date | 9 | +7.0% [+1.4%, +10.3%] | 78% |
+| Model-driven value bets, 2025-26 | 42 | −3.3% [−6.2%, +0.0%] | 33% |
+
+Model-driven value bets lost to the close out of sample, so the live board does not use
+them. Line shopping still beats the close, but opportunities against Betfair are rare
+(about one a month across ten leagues), so the samples are small.
+
 ## How it works
 
 ```mermaid

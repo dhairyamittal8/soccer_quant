@@ -176,6 +176,8 @@ class Settings(BaseSettings):
     staking: StakingSettings = Field(default_factory=StakingSettings)
     monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
     api_football_key: SecretStr | None = None
+    odds_api_key: SecretStr | None = None
+    """Personal The Odds API key (`SOCCER_QUANT_ODDS_API_KEY`) for the live board."""
     """Personal API-Football key (`SOCCER_QUANT_API_FOOTBALL_KEY`) for
     `research.team_news`. Optional: everything else runs without it."""
 

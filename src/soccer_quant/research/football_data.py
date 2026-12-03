@@ -62,6 +62,11 @@ LEAGUE_BY_CODE = {league.code: league for league in LEAGUES}
 PRE_CLOSING_BOOKS: tuple[str, ...] = ("B365", "BW", "IW", "PS", "WH", "VC")
 """Bet365, Bet&Win, Interwetten, Pinnacle, William Hill, VC Bet."""
 
+LIVE_BOOKS: tuple[str, ...] = (*PRE_CLOSING_BOOKS, "BFD", "BV", "PP", "SKB")
+"""Books for live line shopping. Betfred, BetVictor, Paddy Power and Sky Bet
+appear in football-data.co.uk's files from 2024-25 on; the historical study
+keeps `PRE_CLOSING_BOOKS` so its numbers do not shift with coverage changes."""
+
 OUTCOMES: tuple[str, ...] = ("H", "D", "A")
 
 
@@ -146,25 +151,33 @@ def normalize_season(raw: pd.DataFrame, league: str, start_year: int) -> pd.Data
         },
         index=raw.index,
     )
+    out = pd.concat([out, odds_columns(raw)], axis=1)
+    out = out.dropna(subset=["date"])
+    return out.reset_index(drop=True)
+
+
+def odds_columns(raw: pd.DataFrame) -> pd.DataFrame:
+    """Every odds-derived column the study and the live board use."""
+    out = pd.DataFrame(index=raw.index)
     for outcome in OUTCOMES:
+        out[f"bfe_open_{outcome}"] = _numeric(raw, f"BFE{outcome}")
+        out[f"bfe_close_{outcome}"] = _numeric(raw, f"BFEC{outcome}")
+        for prefix, books in (("best_open", PRE_CLOSING_BOOKS), ("live_best_open", LIVE_BOOKS)):
+            prices = pd.concat([_numeric(raw, f"{book}{outcome}") for book in books], axis=1)
+            prices.columns = list(books)
+            has_price = prices.notna().any(axis=1)
+            best_book = pd.Series(None, index=raw.index, dtype="object")
+            best_book[has_price] = prices[has_price].idxmax(axis=1)
+            out[f"{prefix}_{outcome}"] = prices.max(axis=1, skipna=True)
+            out[f"{prefix}_book_{outcome}"] = best_book
         out[f"ps_open_{outcome}"] = _numeric(raw, f"PS{outcome}")
         out[f"ps_close_{outcome}"] = _numeric(raw, f"PSC{outcome}")
         out[f"avg_close_{outcome}"] = _numeric(raw, f"AvgC{outcome}")
-        book_prices = pd.concat(
-            [_numeric(raw, f"{book}{outcome}") for book in PRE_CLOSING_BOOKS], axis=1
-        )
-        book_prices.columns = list(PRE_CLOSING_BOOKS)
-        out[f"best_open_{outcome}"] = book_prices.max(axis=1, skipna=True)
-        has_price = book_prices.notna().any(axis=1)
-        best_book = pd.Series(None, index=raw.index, dtype="object")
-        best_book[has_price] = book_prices[has_price].idxmax(axis=1)
-        out[f"best_open_book_{outcome}"] = best_book
     out["ps_open_over"] = _numeric(raw, "P>2.5")
     out["ps_open_under"] = _numeric(raw, "P<2.5")
     out["ps_close_over"] = _numeric(raw, "PC>2.5")
     out["ps_close_under"] = _numeric(raw, "PC<2.5")
-    out = out.dropna(subset=["date"])
-    return out.reset_index(drop=True)
+    return out
 
 
 def shin_probabilities(prices: np.ndarray) -> np.ndarray:
@@ -188,6 +201,10 @@ def add_fair_probabilities(matches: pd.DataFrame) -> pd.DataFrame:
     """De-vig Pinnacle's opening and closing 1X2 (and O/U 2.5) books."""
     matches = matches.copy()
     for snapshot in ("open", "close"):
+        exchange = matches[[f"bfe_{snapshot}_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
+        exchange_fair = shin_probabilities(exchange)
+        for j, outcome in enumerate(OUTCOMES):
+            matches[f"p_bfe_{snapshot}_{outcome}"] = exchange_fair[:, j]
         prices = matches[[f"ps_{snapshot}_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
         fair = shin_probabilities(prices)
         for j, outcome in enumerate(OUTCOMES):

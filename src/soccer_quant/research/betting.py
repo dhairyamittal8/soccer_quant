@@ -50,12 +50,31 @@ class Strategy:
     max_odds: float
 
 
-def select_bets(table: pd.DataFrame, prob_cols: Sequence[str], strategy: Strategy) -> pd.DataFrame:
-    """One row per bet placed, with flat-stake profit and CLV."""
+def select_bets(
+    table: pd.DataFrame,
+    prob_cols: Sequence[str],
+    strategy: Strategy,
+    *,
+    price_prefix: str = "best_open",
+    close_prefix: str | None = "p_close",
+    reference_prefix: str = "ps_open",
+) -> pd.DataFrame:
+    """One row per bet placed, with flat-stake profit and CLV.
+
+    The prefixes name the column families for the price taken, the sharp
+    closing probability CLV is measured against (None for upcoming matches,
+    which have no close yet), and the sharp pre-closing price the
+    palpable-error filter compares to. Defaults are the historical study's
+    (best of six books, Pinnacle); the live board and forward test use the
+    wider live book set and Betfair Exchange.
+    """
     probs = table[list(prob_cols)].to_numpy(dtype=float)
-    prices = table[[f"best_open_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
-    close = table[[f"p_close_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
-    pinnacle = table[[f"ps_open_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
+    prices = table[[f"{price_prefix}_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
+    if close_prefix is None:
+        close = np.full(prices.shape, np.nan)
+    else:
+        close = table[[f"{close_prefix}_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
+    pinnacle = table[[f"{reference_prefix}_{o}" for o in OUTCOMES]].to_numpy(dtype=float)
     ev = probs * prices - 1.0
     allowed = (prices <= strategy.max_odds) & (prices <= MAX_PRICE_RATIO * pinnacle)
     ev = np.where(allowed & np.isfinite(ev), ev, -np.inf)
@@ -72,7 +91,7 @@ def select_bets(table: pd.DataFrame, prob_cols: Sequence[str], strategy: Strateg
             "league": table["league"].to_numpy(),
             "season": table["season"].to_numpy(),
             "selection": np.array(OUTCOMES)[pick],
-            "book": table[[f"best_open_book_{o}" for o in OUTCOMES]].to_numpy()[rows, pick],
+            "book": table[[f"{price_prefix}_book_{o}" for o in OUTCOMES]].to_numpy()[rows, pick],
             "price": price,
             "p_model": probs[rows, pick],
             "p_close": close[rows, pick],
@@ -83,6 +102,9 @@ def select_bets(table: pd.DataFrame, prob_cols: Sequence[str], strategy: Strateg
         },
         index=table.index,
     )
+    for column in ("home", "away"):
+        if column in table:
+            bets[column] = table[column].to_numpy()
     return pd.DataFrame(bets[placed].reset_index(drop=True))
 
 

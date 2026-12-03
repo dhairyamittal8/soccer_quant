@@ -39,6 +39,7 @@ SOURCES: dict[str, tuple[str, str, str]] = {
     "elo": ("elo_H", "elo_D", "elo_A"),
     "lightgbm": ("gbm_H", "gbm_D", "gbm_A"),
     "closing_line": ("p_close_H", "p_close_D", "p_close_A"),
+    "betfair": ("p_bfe_open_H", "p_bfe_open_D", "p_bfe_open_A"),
 }
 """Ensemble inputs: name -> the (home, draw, away) probability columns."""
 
@@ -167,7 +168,10 @@ def ensemble_predictions(
     complete = _has_sources(table, sources)
     for season in sorted(s for s in table["season"].unique() if s >= first_predict_season):
         window = table[
-            complete & (table["season"] >= first_fit_season) & (table["season"] < season)
+            complete
+            & (table["season"] >= first_fit_season)
+            & (table["season"] < season)
+            & table["result"].notna()
         ]
         target = table[complete & (table["season"] == season)]
         if window.empty or target.empty:

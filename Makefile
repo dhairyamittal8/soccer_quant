@@ -7,7 +7,7 @@ SHELL := bash
 
 .PHONY: help install lint lint-fix format format-check typecheck test check \
         pre-commit-install pre-commit-run docker-build docker-up docker-down clean \
-        research report dashboard
+        research report live dashboard
 
 help: ## Show this help.
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -53,6 +53,9 @@ research: ## Re-run the full walk-forward study on real data and regenerate repo
 
 report: ## Regenerate reports/ from a cached study (data/study.pkl), running it if absent.
 	uv run python -m soccer_quant.research --cache data/study.pkl
+
+live: ## Refresh today's data and price upcoming fixtures (writes reports/live/board.md).
+	uv run python -m soccer_quant.research.live
 
 dashboard: ## Launch the live paper-trading terminal dashboard (replayed odds).
 	uv run python -m soccer_quant.terminal

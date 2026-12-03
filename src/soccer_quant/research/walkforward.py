@@ -157,13 +157,17 @@ def _roll_season(
                 ratings[team] = ratings[team] + cfg.season_regression * (mean - ratings[team])
 
 
-def elo_probabilities(matches: pd.DataFrame, elo: pd.DataFrame) -> pd.DataFrame:
+def elo_probabilities(
+    matches: pd.DataFrame, elo: pd.DataFrame, seasons: Sequence[int] | None = None
+) -> pd.DataFrame:
     """1X2 probabilities from `models.elo_baseline`, refit before each season
     on every earlier season (the first season is burn-in and gets NaN)."""
     out = pd.DataFrame(np.nan, index=matches.index, columns=["elo_H", "elo_D", "elo_A"])
-    seasons = sorted(matches["season"].unique())
-    for season in seasons[1:]:
-        history = matches["season"] < season
+    all_seasons = sorted(matches["season"].unique())
+    for season in all_seasons[1:]:
+        if seasons is not None and season not in seasons:
+            continue
+        history = (matches["season"] < season) & matches["result"].notna()
         observations = [
             (float(d), _SELECTION[r])
             for d, r in zip(
