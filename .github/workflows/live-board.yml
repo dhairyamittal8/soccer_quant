@@ -1,0 +1,72 @@
+# Live board on a schedule: builds the public live track record.
+#
+# Twice a week (Friday evening for the weekend round, Tuesday evening for
+# midweek), this runs `make live` on GitHub's free runners and commits the
+# board to `track-record/<date>/`. Each snapshot records the prices and value
+# bets *as they stood before kickoff*; the closing-line value of those bets
+# is scored automatically in later boards' forward-test section, once the
+# closing prices are published. Nothing here needs Claude or any paid service.
+#
+# Optional: add a repository secret SOCCER_QUANT_ODDS_API_KEY (free at
+# the-odds-api.com) for real-time odds; without it the board uses
+# football-data.co.uk prices. Run it by hand from the Actions tab
+# ("Run workflow") at any time.
+
+name: Live board
+
+on:
+  schedule:
+    - cron: "17 18 * * 5" # Fridays 18:17 UTC
+    - cron: "17 18 * * 2" # Tuesdays 18:17 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-board
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.12.1"
+
+jobs:
+  board:
+    name: Price upcoming fixtures and archive the board
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # commits the snapshot back to the repository
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build the live board
+        env:
+          SOCCER_QUANT_ODDS_API_KEY: ${{ secrets.SOCCER_QUANT_ODDS_API_KEY }}
+        run: uv run python -m soccer_quant.research.live
+
+      - name: Archive the snapshot
+        run: |
+          day="$(date -u +%Y-%m-%d)"
+          mkdir -p "track-record/${day}"
+          cp reports/live/board.md reports/live/board.csv reports/live/value_bets.csv "track-record/${day}/"
+          bets="$(($(wc -l < reports/live/value_bets.csv) - 1))"
+          [ "${bets}" -lt 0 ] && bets=0
+          echo "| ${day} | [board](${day}/board.md) | ${bets} |" >> track-record/README.md
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add track-record
+          git diff --cached --quiet || git commit -m "Live board $(date -u +%Y-%m-%d)"
+          git push

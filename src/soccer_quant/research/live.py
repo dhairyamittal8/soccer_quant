@@ -606,6 +606,13 @@ def main(argv: list[str] | None = None) -> int:
     today = args.date or datetime.now(UTC).date()
 
     if not args.no_refresh:
+        # Earlier seasons are fetched once (cached after that); on a fresh
+        # machine such as a CI runner, skipping this would silently train the
+        # models on the current season alone.
+        codes = [league.code for league in football_data.LEAGUES]
+        football_data.download(
+            args.data_dir, codes, range(FIRST_HISTORY_SEASON, current_season(today))
+        )
         refresh(args.data_dir, today)
     fpl: dict[str, Any] | None = None
     try:
