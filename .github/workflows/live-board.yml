@@ -3,9 +3,9 @@
 # Twice a week (Friday evening for the weekend round, Tuesday evening for
 # midweek), this runs `make live` on GitHub's free runners and commits the
 # board to `track-record/<date>/`. Each snapshot records the prices and value
-# bets *as they stood before kickoff*; the closing-line value of those bets
-# is scored automatically in later boards' forward-test section, once the
-# closing prices are published. Nothing here needs Claude or any paid service.
+# bets *as they stood before kickoff*. Every run then grades all archived
+# picks against results and Betfair's closing price in
+# `track-record/SCORECARD.md`. Nothing here needs Claude or any paid service.
 #
 # Optional: add a repository secret SOCCER_QUANT_ODDS_API_KEY (free at
 # the-odds-api.com) for real-time odds; without it the board uses
@@ -62,6 +62,9 @@ jobs:
           bets="$(($(wc -l < reports/live/value_bets.csv) - 1))"
           [ "${bets}" -lt 0 ] && bets=0
           echo "| ${day} | [board](${day}/board.md) | ${bets} |" >> track-record/README.md
+
+      - name: Grade every archived pick
+        run: uv run python -m soccer_quant.research.track_record
 
       - name: Commit
         run: |

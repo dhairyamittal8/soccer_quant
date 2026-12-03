@@ -116,7 +116,8 @@ scored against Betfair's closing price:
 A GitHub Action (`.github/workflows/live-board.yml`) runs the board every Friday and
 Tuesday on GitHub's free runners and archives each snapshot in
 [`track-record/`](track-record/README.md): a public, timestamped record of every price
-and value bet before kickoff.
+and value bet before kickoff, graded against results and Betfair's closing price in
+[`track-record/SCORECARD.md`](track-record/SCORECARD.md).
 
 Model-driven value bets lost to the close out of sample, so the live board does not use
 them. Line shopping still beats the close, but opportunities against Betfair are rare

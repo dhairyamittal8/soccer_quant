@@ -96,6 +96,17 @@ What this means:
   Exchange is in the files from 2024-25 onward and replaced it as the sharp reference.
 - Output goes to `reports/live/` (git-ignored; it changes several times a week).
 
+## Track record and scorecard
+
+- `.github/workflows/live-board.yml` runs Fridays and Tuesdays at 18:17 UTC (and on
+  demand from the Actions tab), archives the board in `track-record/<date>/`, then
+  runs `python -m soccer_quant.research.track_record`, which grades every archived
+  pick against results and Betfair's closing price in `track-record/SCORECARD.md`
+  (CLV, beat-the-close rate, flat and Kelly profit). A pick on two boards counts
+  once, at its first published price.
+- Optional repository secret `SOCCER_QUANT_ODDS_API_KEY` gives the scheduled run
+  real-time odds for the whole slate.
+
 ## Keys and accounts
 
 - **API-Football** (dashboard.api-football.com): free plan, 100 requests/day, seasons
@@ -115,12 +126,14 @@ What this means:
 
 ## Known gaps and caveats
 
-1. **`research.live.build` has no end-to-end unit test**; its pieces do (fixtures
-   parsing, FPL features, Odds API parse/overlay, value bets), and it was run on real
-   data. Add a synthetic end-to-end test like `tests/unit/research/test_study_end_to_end.py`.
-2. **The log pool in `live` is fit on Betfair seasons only (2024-25 onward)** and
-   over-weights Elo; that is why it is reference-only on the board. It should improve
-   as more Betfair seasons accumulate.
+1. ~~No end-to-end test for `research.live.build`~~: fixed,
+   `tests/unit/research/test_live_end_to_end.py`.
+2. ~~The live log pool was fit on one Betfair season and over-weighted Elo~~: fixed.
+   It is now fit on 2016 onward with a "sharp" market input (Pinnacle before
+   2025-26, Betfair Exchange after). On the 2025-26 forward test it went from
+   +1.26e-3 log loss vs Betfair (worse) to -0.21e-3 [-1.14, +0.73] (a tie), and its
+   value bets from -3.3% CLV to +0.1%. Still reference-only on the board: a tie is not
+   an edge.
 3. **Betting samples are small** (single-digit bets per season against Betfair).
    Soft books also limit winning accounts; treat ROI as an upper bound.
 4. The board is thin midweek (`fixtures.csv` mostly lists the next round); The Odds
