@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-07
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 - Related: ADR-0013 (in-process terminal dashboard), ADR-0012 (push event stream)
 
 ## Context

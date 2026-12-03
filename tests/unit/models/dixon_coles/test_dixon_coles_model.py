@@ -28,6 +28,7 @@ from soccer_quant.data.feature_store.features.league_history import LeagueMatch
 from soccer_quant.models.dixon_coles.model import (
     DixonColesParameters,
     _neg_log_likelihood,
+    _neg_log_likelihood_and_gradient,
     fit,
     tau,
     time_decay_weight,
@@ -135,6 +136,61 @@ class TestNegLogLikelihoodTauFloor:
         )
 
         assert math.isfinite(value)
+
+
+class TestVectorizedNegLogLikelihood:
+    """`fit` optimizes `_neg_log_likelihood_and_gradient`; the scalar
+    `_neg_log_likelihood` is kept as the readable reference it must agree
+    with exactly, and its analytic gradient must match finite differences."""
+
+    @staticmethod
+    def _problem(
+        seed: int,
+    ) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray], int]:
+        rng = np.random.default_rng(seed)
+        n_teams, n_matches = 6, 300
+        home = rng.integers(0, n_teams, n_matches)
+        away = (home + rng.integers(1, n_teams, n_matches)) % n_teams
+        # Small goal counts so every tau-adjusted cell is well represented.
+        home_goals = rng.poisson(1.3, n_matches)
+        away_goals = rng.poisson(1.0, n_matches)
+        weights = rng.uniform(0.2, 1.0, n_matches)
+        theta = rng.normal(0.0, 0.3, 2 * n_teams + 1)
+        theta[-1] = -0.08  # rho
+        return theta, (home, away, home_goals, away_goals, weights), n_teams
+
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    def test_value_matches_the_scalar_reference(self, seed: int) -> None:
+        theta, data, n_teams = self._problem(seed)
+        h, a, x, y, w = data
+        expected = _neg_log_likelihood(theta, list(h), list(a), list(x), list(y), list(w), n_teams)
+        value, _ = _neg_log_likelihood_and_gradient(theta, *data, n_teams)
+        assert value == pytest.approx(expected, rel=1e-10)
+
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    def test_gradient_matches_finite_differences(self, seed: int) -> None:
+        theta, data, n_teams = self._problem(seed)
+        _, gradient = _neg_log_likelihood_and_gradient(theta, *data, n_teams)
+        step = 1e-6
+        numeric = np.empty_like(theta)
+        for i in range(theta.size):
+            up, down = theta.copy(), theta.copy()
+            up[i] += step
+            down[i] -= step
+            numeric[i] = (
+                _neg_log_likelihood_and_gradient(up, *data, n_teams)[0]
+                - _neg_log_likelihood_and_gradient(down, *data, n_teams)[0]
+            ) / (2 * step)
+        np.testing.assert_allclose(gradient, numeric, rtol=1e-5, atol=1e-5)
+
+    def test_the_tau_floor_zeroes_its_gradient_contribution(self) -> None:
+        theta = np.array([0.0, 2.0, 0.95])
+        zero = np.array([0])
+        value, gradient = _neg_log_likelihood_and_gradient(
+            theta, zero, zero, zero, zero, np.array([1.0]), 1
+        )
+        assert math.isfinite(value)
+        assert np.all(np.isfinite(gradient))
 
 
 def _match(

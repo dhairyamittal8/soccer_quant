@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-06
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 - Related: ADR-0008 (single dataset-parameterised provider port), ADR-0010 (signal-time odds policy), ADR-0005 (storage split)
 
 ## Context

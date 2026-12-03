@@ -6,7 +6,8 @@
 SHELL := bash
 
 .PHONY: help install lint lint-fix format format-check typecheck test check \
-        pre-commit-install pre-commit-run docker-build docker-up docker-down clean
+        pre-commit-install pre-commit-run docker-build docker-up docker-down clean \
+        research report live dashboard
 
 help: ## Show this help.
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -45,6 +46,19 @@ pre-commit-run: ## Run all pre-commit hooks against the full tree.
 docker-build: ## Build both the dev and prod Docker images.
 	docker build --target dev -t soccer_quant:dev .
 	docker build --target prod -t soccer_quant:prod .
+
+research: ## Re-run the full walk-forward study on real data and regenerate reports/.
+	uv run python -m soccer_quant.research --cache data/study.pkl.tmp
+	rm -f data/study.pkl.tmp
+
+report: ## Regenerate reports/ from a cached study (data/study.pkl), running it if absent.
+	uv run python -m soccer_quant.research --cache data/study.pkl
+
+live: ## Refresh today's data and price upcoming fixtures (writes reports/live/board.md).
+	uv run python -m soccer_quant.research.live
+
+dashboard: ## Launch the live paper-trading terminal dashboard (replayed odds).
+	uv run python -m soccer_quant.terminal
 
 docker-up: ## Start the local dev stack (app + Postgres).
 	docker compose up -d

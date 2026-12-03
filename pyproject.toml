@@ -4,8 +4,9 @@ version = "0.1.0"
 description = "Quantitative research and pricing platform for soccer betting markets."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Proprietary" }
-authors = [{ name = "rohil", email = "rohil@ercindia.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Dhairya Mittal", email = "dhairyamittal8@gmail.com" }]
 
 # Kept intentionally minimal in Milestone 1: only what config/ and logging/
 # actually import. Every later milestone adds its own dependencies (duckdb,
@@ -22,6 +23,7 @@ dependencies = [
   # check`/`make test` fails at collection with a dlopen error until it's
   # present on the machine.
   "lightgbm>=4.7.0",
+  "matplotlib>=3.9",
   "nautilus-trader>=1.231.0",
   # Pinned explicitly, and ahead of pymc/pytensor's own unpinned transitive
   # requirement, because the unconstrained resolver's default pick
@@ -30,6 +32,7 @@ dependencies = [
   # `numpy.row_stack`, an alias numpy 2.5 removed. >=0.65 co-resolves with
   # a numpy that still has it.
   "numba>=0.65,<1",
+  "pandas>=2.2",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.9,<3",
   "pydantic-settings[yaml]>=2.6,<3",
@@ -53,6 +56,7 @@ dev = [
   "pre-commit>=4.0,<5",
   "scipy-stubs>=1.18.0.1",
   "types-pyyaml>=6.0.12.20260724",
+  "pandas-stubs>=3.1.2.261202",
 ]
 
 [build-system]
@@ -109,6 +113,9 @@ ignore = [
 # not dead code. ARG002 covers the same case for tests written as methods on
 # a grouping class, which is the dominant style in this suite.
 "tests/**/*.py" = ["ARG001", "ARG002"]
+# The report renders Markdown for humans: typographic ×, −, Δ are intended,
+# and its f-string template lines are prose, not code.
+"src/soccer_quant/research/report.py" = ["RUF001", "E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["soccer_quant"]
