@@ -55,10 +55,12 @@ explicitly (as `0.0`) rather than omitting them, so a reader sees the
 identifiability constraint in the data rather than needing to know a
 convention exists.
 
-Fit via `scipy.optimize.minimize` (`Nelder-Mead`), matching `elo_baseline
-.fit`'s choice for the same reason: an unconstrained, modest-dimension
-logistic-style optimization where the likelihood surface can sit far from
-the origin on a small or lopsided held-out window.
+Fit via `scipy.optimize.minimize` (L-BFGS-B with the exact gradient of a
+vectorized objective). The L2-penalized multinomial logit is convex, so
+this reaches the same optimum the original Nelder-Mead fit approximated --
+`_neg_log_likelihood` is kept as the readable scalar reference the
+vectorized version is tested against -- at a cost that stays practical on
+the tens of thousands of fixtures a multi-season walk-forward refit uses.
 """
 
 from __future__ import annotations
@@ -241,6 +243,70 @@ def _neg_log_likelihood(
     return -total + l2_penalty
 
 
+def _design_matrices(
+    observations: Sequence[EnsembleObservation], source_names: Sequence[str]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
+    """(home-probability matrix, draw-probability matrix, outcome index) --
+    one row per observation, one column per source; outcome 0=HOME,
+    1=DRAW, 2=AWAY."""
+    home = np.array(
+        [[o.by_source[name].home for name in source_names] for o in observations], dtype=float
+    )
+    draw = np.array(
+        [[o.by_source[name].draw for name in source_names] for o in observations], dtype=float
+    )
+    outcome_index = {
+        MatchWinnerSelection.HOME: 0,
+        MatchWinnerSelection.DRAW: 1,
+        MatchWinnerSelection.AWAY: 2,
+    }
+    actual = np.array([outcome_index[o.actual] for o in observations], dtype=np.int64)
+    return home, draw, actual
+
+
+def _neg_log_likelihood_and_gradient(
+    theta: NDArray[np.float64],
+    home: NDArray[np.float64],
+    draw: NDArray[np.float64],
+    actual: NDArray[np.int64],
+) -> tuple[float, NDArray[np.float64]]:
+    """Vectorized `_neg_log_likelihood` (same `theta` layout, same L2
+    penalty) plus its exact gradient.
+
+    The objective is a multinomial logit with an L2 penalty on the weights
+    -- convex -- so a gradient method reaches the same optimum Nelder-Mead
+    approximates, in a fraction of the evaluations; that difference is what
+    makes refitting the ensemble on tens of thousands of fixtures practical.
+    With p = softmax(z_home, z_draw, 0):
+    d(-log p_y)/dz_home = p_home - [y = HOME], likewise for draw.
+    """
+    n = home.shape[1]
+    w_home = theta[:n]
+    b_home = float(theta[n])
+    w_draw = theta[n + 1 : 2 * n + 1]
+    b_draw = float(theta[2 * n + 1])
+
+    z = np.column_stack([home @ w_home + b_home, draw @ w_draw + b_draw, np.zeros(len(actual))])
+    z_max = z.max(axis=1, keepdims=True)
+    exp_z = np.exp(z - z_max)
+    probabilities = exp_z / exp_z.sum(axis=1, keepdims=True)
+    chosen = probabilities[np.arange(len(actual)), actual]
+    value = -float(np.sum(np.log(np.maximum(chosen, _LOG_FLOOR))))
+    value += _L2_PENALTY * (float(np.sum(w_home**2)) + float(np.sum(w_draw**2)))
+
+    residual_home = probabilities[:, 0] - (actual == 0)
+    residual_draw = probabilities[:, 1] - (actual == 1)
+    gradient = np.concatenate(
+        [
+            home.T @ residual_home + 2.0 * _L2_PENALTY * w_home,
+            [residual_home.sum()],
+            draw.T @ residual_draw + 2.0 * _L2_PENALTY * w_draw,
+            [residual_draw.sum()],
+        ]
+    )
+    return value, gradient
+
+
 def fit(observations: Sequence[EnsembleObservation]) -> EnsembleParameters:
     """Fit the stacking ensemble's weights and intercepts by maximum
     likelihood over `observations`.
@@ -287,12 +353,14 @@ def fit(observations: Sequence[EnsembleObservation]) -> EnsembleParameters:
     initial[:n] = 1.0
     initial[n + 1 : 2 * n + 1] = 1.0
 
+    home, draw, actual = _design_matrices(observations, source_names)
     result = minimize(
-        _neg_log_likelihood,
+        _neg_log_likelihood_and_gradient,
         initial,
-        args=(observations, source_names),
-        method="Nelder-Mead",
-        options={"maxiter": 20000, "maxfev": 20000},
+        args=(home, draw, actual),
+        method="L-BFGS-B",
+        jac=True,
+        options={"maxiter": 20000},
     )
     if not result.success:  # pragma: no cover
         # See dixon_coles.model.fit's identical guard: forcing this

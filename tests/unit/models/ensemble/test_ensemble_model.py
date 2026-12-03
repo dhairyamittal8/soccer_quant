@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import random
 
+import numpy as np
 import pytest
 
 from soccer_quant.core.exceptions import DomainError
@@ -27,6 +28,9 @@ from soccer_quant.core.markets import MatchWinnerSelection
 from soccer_quant.models.ensemble.model import (
     EnsembleObservation,
     EnsembleParameters,
+    _design_matrices,
+    _neg_log_likelihood,
+    _neg_log_likelihood_and_gradient,
     _softmax3,
     fit,
 )
@@ -300,3 +304,48 @@ class TestFitLearnsSourceQuality:
         two_magnitude = math.hypot(*result.weights["two"][:2])
         assert one_magnitude > 1.0
         assert two_magnitude > 1.0
+
+
+class TestVectorizedObjective:
+    """`fit` optimizes the vectorized objective; it must equal the scalar
+    reference `_neg_log_likelihood` and carry an exact gradient."""
+
+    @staticmethod
+    def _observations(seed: int) -> list[EnsembleObservation]:
+        rng = np.random.default_rng(seed)
+        selections = (
+            MatchWinnerSelection.HOME,
+            MatchWinnerSelection.DRAW,
+            MatchWinnerSelection.AWAY,
+        )
+        observations = []
+        for _ in range(200):
+            by_source = {}
+            for name in ("a", "b", "c"):
+                h, d, a = rng.dirichlet([3.0, 2.0, 2.0])
+                by_source[name] = MatchWinnerProbabilities(home=h, draw=d, away=a)
+            observations.append(
+                EnsembleObservation(by_source=by_source, actual=selections[int(rng.integers(3))])
+            )
+        return observations
+
+    @pytest.mark.parametrize("seed", [0, 1])
+    def test_value_and_gradient(self, seed: int) -> None:
+        observations = self._observations(seed)
+        names = ("a", "b", "c")
+        theta = np.random.default_rng(seed + 10).normal(0.0, 1.0, 2 * len(names) + 2)
+        home, draw, actual = _design_matrices(observations, names)
+        value, gradient = _neg_log_likelihood_and_gradient(theta, home, draw, actual)
+        assert value == pytest.approx(_neg_log_likelihood(theta, observations, names), rel=1e-10)
+        step = 1e-6
+        numeric = np.array(
+            [
+                (
+                    _neg_log_likelihood_and_gradient(theta + step * e, home, draw, actual)[0]
+                    - _neg_log_likelihood_and_gradient(theta - step * e, home, draw, actual)[0]
+                )
+                / (2 * step)
+                for e in np.eye(theta.size)
+            ]
+        )
+        np.testing.assert_allclose(gradient, numeric, rtol=1e-5, atol=1e-5)

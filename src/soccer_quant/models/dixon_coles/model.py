@@ -43,6 +43,7 @@ from types import MappingProxyType
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import minimize
+from scipy.special import gammaln
 
 from soccer_quant.core.exceptions import DomainError
 from soccer_quant.core.identifiers import CanonicalId
@@ -192,6 +193,91 @@ def _neg_log_likelihood(
     return -total
 
 
+def _neg_log_likelihood_and_gradient(
+    theta: NDArray[np.float64],
+    home_idx: NDArray[np.int64],
+    away_idx: NDArray[np.int64],
+    home_goals: NDArray[np.int64],
+    away_goals: NDArray[np.int64],
+    weights: NDArray[np.float64],
+    n_teams: int,
+) -> tuple[float, NDArray[np.float64]]:
+    """Vectorized `_neg_log_likelihood`, plus its exact gradient.
+
+    Same objective, same `theta` layout, same tau floor -- `_neg_log_likelihood`
+    stays as the readable scalar reference this is tested against. The
+    gradient is analytic rather than finite-differenced: with ~2*n_teams
+    parameters, L-BFGS-B's numerical gradient costs ~2*n_teams objective
+    evaluations per step, which is what made a weekly walk-forward refit
+    over a decade of five leagues impractical. Derivation, per match with
+    l = log(lambda_home), m = log(lambda_away):
+
+    - Poisson part: d/dl = x - lambda_home, d/dm = y - lambda_away.
+    - tau part, by adjusted cell (zero elsewhere, and zero wherever the
+      floor is active, since the floored value is constant):
+      (0,0) tau = 1 - lambda*mu*rho: d/dl = d/dm = -lambda*mu*rho/tau, d/drho = -lambda*mu/tau
+      (0,1) tau = 1 + lambda*rho:    d/dl = lambda*rho/tau,           d/drho = lambda/tau
+      (1,0) tau = 1 + mu*rho:        d/dm = mu*rho/tau,               d/drho = mu/tau
+      (1,1) tau = 1 - rho:                                            d/drho = -1/tau
+
+    l depends on attack[home] + defence[away] + home_advantage and m on
+    attack[away] + defence[home], so per-team gradients are scatter-adds
+    (`np.bincount`) of the per-match terms.
+    """
+    n_free_attack = n_teams - 1
+    attack = np.concatenate(([0.0], theta[:n_free_attack]))
+    defence = theta[n_free_attack : n_free_attack + n_teams]
+    home_advantage = float(theta[-2])
+    rho = float(theta[-1])
+
+    log_lambda = attack[home_idx] + defence[away_idx] + home_advantage
+    log_mu = attack[away_idx] + defence[home_idx]
+    lam = np.exp(log_lambda)
+    mu = np.exp(log_mu)
+
+    is_00 = (home_goals == 0) & (away_goals == 0)
+    is_01 = (home_goals == 0) & (away_goals == 1)
+    is_10 = (home_goals == 1) & (away_goals == 0)
+    is_11 = (home_goals == 1) & (away_goals == 1)
+    tau_values = np.ones_like(lam)
+    tau_values = np.where(is_00, 1.0 - lam * mu * rho, tau_values)
+    tau_values = np.where(is_01, 1.0 + lam * rho, tau_values)
+    tau_values = np.where(is_10, 1.0 + mu * rho, tau_values)
+    tau_values = np.where(is_11, 1.0 - rho, tau_values)
+    floored = tau_values <= 0.0
+    tau_safe = np.where(floored, _TAU_FLOOR, tau_values)
+
+    log_factorials = gammaln(home_goals + 1.0) + gammaln(away_goals + 1.0)
+    log_lik = (
+        np.log(tau_safe) + home_goals * log_lambda - lam + away_goals * log_mu - mu - log_factorials
+    )
+    value = -float(np.dot(weights, log_lik))
+
+    active = ~floored
+    inv_tau = np.where(active, 1.0 / tau_safe, 0.0)
+    d_tau_dl = np.where(is_00, -lam * mu * rho, 0.0) + np.where(is_01, lam * rho, 0.0)
+    d_tau_dm = np.where(is_00, -lam * mu * rho, 0.0) + np.where(is_10, mu * rho, 0.0)
+    d_tau_drho = (
+        np.where(is_00, -lam * mu, 0.0)
+        + np.where(is_01, lam, 0.0)
+        + np.where(is_10, mu, 0.0)
+        + np.where(is_11, -1.0, 0.0)
+    )
+
+    g_l = weights * (home_goals - lam + d_tau_dl * inv_tau)
+    g_m = weights * (away_goals - mu + d_tau_dm * inv_tau)
+    g_rho = float(np.dot(weights, d_tau_drho * inv_tau))
+
+    g_attack = np.bincount(home_idx, weights=g_l, minlength=n_teams) + np.bincount(
+        away_idx, weights=g_m, minlength=n_teams
+    )
+    g_defence = np.bincount(away_idx, weights=g_l, minlength=n_teams) + np.bincount(
+        home_idx, weights=g_m, minlength=n_teams
+    )
+    gradient = np.concatenate((g_attack[1:], g_defence, [g_l.sum(), g_rho]))
+    return value, -gradient
+
+
 def fit(
     matches: Sequence[LeagueMatch],
     *,
@@ -260,10 +346,18 @@ def fit(
     bounds = [(None, None)] * (n_free_attack + n_teams + 1) + [(-0.999, 0.999)]
 
     result = minimize(
-        _neg_log_likelihood,
+        _neg_log_likelihood_and_gradient,
         initial,
-        args=(home_idx, away_idx, home_goals, away_goals, weights, n_teams),
+        args=(
+            np.asarray(home_idx, dtype=np.int64),
+            np.asarray(away_idx, dtype=np.int64),
+            np.asarray(home_goals, dtype=np.int64),
+            np.asarray(away_goals, dtype=np.int64),
+            np.asarray(weights, dtype=np.float64),
+            n_teams,
+        ),
         method="L-BFGS-B",
+        jac=True,
         bounds=bounds,
     )
     if not result.success:  # pragma: no cover

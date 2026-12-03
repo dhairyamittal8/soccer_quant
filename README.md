@@ -1,206 +1,186 @@
 # soccer_quant
 
-A quantitative research and pricing platform for soccer betting markets,
-covering the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, and the
-UEFA club competitions (Champions League, Europa League, Conference
-League).
+**A quantitative research and paper-trading platform for football betting markets,
+tested walk-forward on 50,808 real matches against Pinnacle, the sharpest bookmaker
+in the world.**
 
-This is a research-grade engineering platform, not a hobby betting script:
-provider-agnostic data layer, fully typed Python, reproducible research,
-and production-quality engineering throughout. See:
+[![CI/CD](https://github.com/dhairyamittal8/soccer_quant/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/dhairyamittal8/soccer_quant/actions/workflows/ci-cd.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![mypy strict](https://img.shields.io/badge/mypy-strict-2a6db2)
+![tests](https://img.shields.io/badge/tests-1%2C600%2B-brightgreen)
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — full system design and
-  the rationale behind it, including a critical review of its own
-  weaknesses.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) — the milestone-by-milestone
-  implementation plan. Only one milestone is ever in progress at a time.
-- [`docs/adr/`](docs/adr/README.md) — the decisions that shaped the system,
-  the context that forced them, and the costs accepted.
-- [`docs/FEATURE_STORE_XG_PIPELINE.md`](docs/FEATURE_STORE_XG_PIPELINE.md) —
-  developer documentation for the xG feature pipeline (M7): data flow,
-  point-in-time correctness, the feature catalog, and how to extend it.
+Elo, Dixon-Coles, a Bayesian hierarchical model, LightGBM and a stacking ensemble feed a
+pricing layer (Shin de-vigging, expected value, closing-line value), a risk layer
+(fractional Kelly, Monte Carlo risk of ruin, VaR/CVaR, an independent risk gate) and an
+event-driven paper-trading loop with a live terminal dashboard. Everything is
+point-in-time correct, fully typed and reproducible with one command.
 
-## Status
+## Results
 
-Milestones 1 through 13 are complete: project scaffolding and canonical
-schemas (M1-M2); the first real data provider (football-data.co.uk) with
-DuckDB+Parquet/PostgreSQL storage and bronze→silver ingestion (M3); the
-point-in-time feature store, with its initial feature set — recent form,
-rest days, home/away splits, and pre-match Elo ratings — built on top of
-it (M4/M4.5); the Elo rating provider, the canonical `Prediction`
-artifact, a Nautilus catalog projection, and a signal-time backtest engine
-(M5); the first statistical prediction models — an independent Poisson
-baseline and Dixon-Coles with time-decay weighting and the low-score
-correlation correction, a shared score-line probability matrix covering
-all four v1 markets, and calibration/evaluation against the bookmaker's
-own implied probabilities and an Elo baseline (M6); the extended data
-domains (M7) — Understat xG, Fantasy Premier League squad availability,
-Open-Meteo matchday weather, referee officiating statistics, and pre-match
-market odds, each with a provider adapter and a point-in-time-correct
-feature set; and a Bayesian hierarchical Poisson model with partial
-pooling of team attack/defence strength across teams, fit via PyMC's NUTS
-sampler and validated against a fifth probability source through the same
-backtest harness M6's models share (M8); and a LightGBM Match Winner
-classifier (M9) — the first model to consume the Feature Store's
-engineered output directly rather than raw match history, via a feature
-engineering pipeline that joins every Feature Store definition
-legitimately resolvable before kickoff into one row per fixture, trained
-through LightGBM's core `Dataset`/`Booster` API and evaluated alongside
-Poisson, Dixon-Coles, the bookmaker, and the Elo baseline through the
-same unchanged M5 harness (M9); and a calibrated stacking ensemble over
-the Elo baseline, Dixon-Coles, the Bayesian model, and LightGBM (M10) —
-the platform's first model that combines other models' output rather
-than raw match data, and "the model pricing actually consumes"
-(ARCHITECTURE.md §6); and the pricing layer (M11) — implied probability
-extraction and overround removal via both proportional and Shin's method,
-expected value of a model's probability against a book's raw prices,
-Closing Line Value tracking built directly on the M5 backtest engine's
-signal-time-evaluated outcomes, and settlement for the three markets v1
-actually prices (Match Winner, Over/Under 2.5, Both Teams To Score),
-gated against the M2 taxonomy's own `MarketPhase`/`SettlementRule` so
-Asian Handicap and Draw No Bet — real taxonomy members, but out of v1
-scope — are rejected rather than guessed at; and the risk and staking
-layer (M12) — staking policies behind one interface (full Kelly, 50%
-Kelly, 25% Kelly by default, flat staking, and arbitrary custom ones),
-Monte Carlo bankroll simulation and Risk of Ruin, the five portfolio risk
-metrics (Sharpe, Sortino, maximum drawdown, VaR, CVaR), and the
-independent risk gate over our own `Order`/`Position`/`RiskLimit` types;
-and the model registry and experiment tracking layer (M13) — two
-Postgres-backed interfaces (ADR-0011), one recording every training
-attempt with the exact dataset version, config, and random seed behind
-it, the other recording the subset promoted to a citable `model_version`,
-plus the promotion path between them and the wrapper that records a run
-around the existing fit/evaluation flow rather than duplicating it.
+Ten leagues (top two divisions of England, Spain, Germany, Italy and France), 2012-13 to
+2024-25. Models are refit as time advances and never see the match they are pricing.
+Every modelling and strategy decision was made on 2016-19; the **22,956 matches of
+2019-20 to 2024-25 were scored once, at the end.** Full write-up:
+[`reports/RESULTS.md`](reports/RESULTS.md).
 
-**That completes the research-and-sizing platform, and makes its output
-reproducible**: a prediction can now be traced end to end from raw vendor
-data through point-in-time features, a calibrated ensemble, a de-vigged
-price and expected value, a proposed stake, and an independently-imposed
-risk limit — and, since M13, from the `model_version` that prediction
-carries back to the training run that produced it, its data snapshot, its
-hyperparameters, and its seed. What remains on the roadmap (M14-M15) is
-the rest of the operational layer — the live/paper trading loop and
-production monitoring — not the quantitative core.
+| Model (held-out 2019-25) | Log loss | RPS | Δ vs Pinnacle opening (×10⁻³, 95% CI) |
+|:---|---:|---:|:---|
+| Dixon-Coles (weekly refit) | 1.0383 | 0.2114 | +28.4 [+23.2, +34.5] |
+| Elo | 1.0275 | 0.2103 | +17.6 [+15.3, +20.0] |
+| Linear stacking (original M10) | 1.0220 | 0.2071 | +12.1 [+10.0, +14.1] |
+| LightGBM (38 features) | 1.0139 | 0.2058 | +4.1 [+2.6, +5.4] |
+| **Log-pool ensemble** | **1.0099** | **0.2049** | **−0.0 [−0.3, +0.3]**, a statistical tie |
+| Pinnacle opening price | 1.0099 | 0.2049 | benchmark |
+| Pinnacle closing price | 1.0071 | 0.2041 | −2.8 [−3.9, −1.7] |
 
-M13 deliberately stops short of artifact storage and of any "currently
-serving" model concept: `artifact_uri` is an opaque pointer this layer
-never opens, and `ModelRegistry.latest()` returns the most recently
-registered entry for a family, explicitly not a promotion/rollback
-mechanism. Both are M14's to decide against what a paper-trading loop
-actually needs, rather than guessed at now (ARCHITECTURE.md §8.7 on
-premature infrastructure).
+![Out-of-sample accuracy](reports/figures/model_skill.png)
 
-The Bayesian model is the first in this platform to expose a full
-posterior rather than a point estimate: `expected_goals` returns the
-posterior-mean expected goals for a fixture, composing with
-`scoreline_matrix`/`models.evaluation` exactly like the Poisson and
-Dixon-Coles point estimates do, while `expected_goals_samples` exposes
-every posterior draw for a posterior-based staking policy to consume
-without refitting. M12's staking layer deliberately does not yet include
-one: ADR-0004 rejects posterior sizing as the *default* in favour of a
-25% Kelly fraction until live calibration data exists over a meaningful
-sample, and `StakingPolicy` is a pluggable interface precisely so adding
-it later is a new implementation rather than a redesign. Partial pooling —
-shrinking a team's fitted strength toward the league mean in proportion to
-how little its own data supports it — is what addresses the small-sample
-problem an early-season flat model has no way to mitigate
-(ARCHITECTURE.md §8.4).
+| Betting signal (held-out 2019-25) | Bets | Beat the closing line | Mean CLV (95% CI) | Flat ROI (95% CI) |
+|:---|---:|---:|:---|:---|
+| Line shopping vs Pinnacle's fair price | 193 | **72.5%** | **+4.9%** [+3.0%, +6.7%] | +15.3% [−8.4%, +38.4%] |
+| Log-pool ensemble | 261 | 65.9% | +3.0% [+1.5%, +4.5%] | +2.4% [−16.9%, +22.0%] |
 
-LightGBM's `referee_form` gap is deliberate, not an oversight: that
-feature set's join key (`referee_id`) is only known from the post-match
-`RefereeMatchStats` record, and no provider in this system supplies a
-pre-match referee assignment, so including it would resolve a training
-row's join key from the very outcome a real pre-match prediction cannot
-see yet.
+![Backtest](reports/figures/equity_curve.png)
 
-The ensemble picks stacking over blending and Platt scaling over isotonic
-regression — `ARCHITECTURE.md` §6 names both pairs as alternatives without
-choosing. Isotonic regression is inherently one-dimensional and cannot
-take four sources' probabilities as input directly; Platt scaling
-generalizes naturally to a multi-source logistic combiner instead. Each
-output category's logit is a linear combination of only the four sources'
-own probability for that same category (a diagonal, not dense, combiner)
-— the literal generalization of Platt's one-score-in-one-probability-out
-shape to several scores of the same category. Fitting it needed a genuine
-third, disjoint time window beyond the usual train/eval split every
-earlier model's own evaluation test uses: the ensemble is itself a fitted
-model, and its own held-out data must be fixtures none of its four inputs
-were themselves trained on, or its fitted weights would overstate how
-well the combination generalizes.
+### What the study found
 
-Every feature set is retrieved through the same point-in-time contract, so
-a feature computed "as of `T`" may use only facts the system knew by `T`.
-`market_odds` is the one set where knowledge time alone is not enough: a
-season CSV lands in one ingest, so a fixture's pre-closing and closing
-odds share an ingestion timestamp and must additionally be separated by
-event time. Line movement and steam moves are deliberately *not*
-modelled in `market_odds` — see M7 in the roadmap for why each is
-unavailable when a pre-match model would need it. Closing Line Value was
-the third thing `market_odds` deliberately left out, as a property of a
-bet rather than of a fixture; it now lives in the pricing layer
-(`pricing/clv.py`, M11), built directly on the M5 backtest engine's own
-signal-time price selection.
+1. **No public-data model beats the sharp market on accuracy, and the ensemble learns
+   that on its own.** The log-pool ensemble ties Pinnacle's opening price and puts a weight
+   of about 1.1 on the market and about 0 on everything else. Results-and-shots data
+   carries no information the opening line hasn't already priced.
+2. **The original ensemble was broken, and the study caught it.** The M10 stacker scored
+   *worse* than the market it was given as an input: a softmax over linear combinations
+   of probabilities can't reproduce even one of its sources. Replacing it with
+   **logarithmic opinion pooling**, which nests every source exactly, closed a 12×10⁻³
+   log-loss gap ([ADR-0016](docs/adr/0016-log-opinion-pool-and-walk-forward-study.md)).
+3. **The edge is in execution, not prediction.** Comparing six bookmakers' pre-closing
+   prices against Pinnacle's de-vigged line beat Pinnacle's *closing* price on 73% of
+   held-out bets, with mean closing-line value of +4.9% and a 95% CI well clear of
+   zero. Closing-line value is the low-variance evidence of skill that professional
+   bettors use. Profit itself is positive but, on a few hundred bets, not statistically
+   significant, and the report says so.
 
-Execution and backtesting will run on [NautilusTrader](https://nautilustrader.io),
-consumed unmodified and confined behind a single integration package so the
-rest of the platform stays engine-independent
-([ADR-0002](docs/adr/0002-nautilus-integration-boundary.md)).
+The honest framing matters here: a model claiming "70% accuracy" on football is either
+predicting something trivial or leaking the future. This study reports proper scoring
+rules against the hardest benchmark there is, with confidence intervals, a fixed
+validation/test split and its caveats written down.
 
-## Development setup
+## How it works
 
-Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
-
-```bash
-make install   # create the venv and install all dependencies (incl. dev)
-make check     # lint, format-check, type-check, test — run before committing
+```mermaid
+flowchart LR
+    subgraph Data
+        A[football-data.co.uk<br/>ClubElo · Understat · FPL<br/>Open-Meteo · odds replay] --> B[Validation boundary<br/>bronze → silver]
+        B --> C[(Point-in-time<br/>feature store)]
+    end
+    subgraph Models
+        C --> D1[Elo]
+        C --> D2[Dixon-Coles]
+        C --> D3[Bayesian hierarchical<br/>Poisson · PyMC]
+        C --> D4[LightGBM]
+        D1 & D2 & D3 & D4 --> E[Ensemble<br/>log opinion pool]
+    end
+    subgraph Trading
+        E --> F[Pricing<br/>Shin de-vig · EV · CLV]
+        F --> G[Risk<br/>¼ Kelly · gate · VaR/CVaR]
+        G --> H[Live paper-trading loop<br/>event bus]
+        H --> I[Terminal dashboard]
+    end
+    E -. registry & experiment tracking .-> J[(Postgres)]
+    H -. drift & freshness monitoring .-> K[Monitoring]
 ```
 
-See the `Makefile` for the full list of available targets, and
-`.env.example` for the environment variables local development expects
-(copy it to `.env` and fill in real values — `.env` is gitignored).
+**Walk-forward protocol** (`soccer_quant.research`):
 
-## Running the published image
+| Seasons | Role |
+|:---|:---|
+| 2012-13 | Burn-in: Elo warm-up, first Dixon-Coles window |
+| 2013-15 | First out-of-sample base predictions; LightGBM training only |
+| 2015-16 | First LightGBM out-of-sample season; ensemble fitting starts |
+| 2016-19 | **Validation**: Dixon-Coles decay, bet thresholds, all choices |
+| 2019-25 | **Test**: reported once, never used for a decision |
 
-`.github/workflows/ci-cd.yml` builds this repository's `Dockerfile`
-`prod` target and publishes it to the GitHub Container Registry on every
-push to `main` and on every `v*.*.*` tag (Milestone 15 commit 4;
-`docs/ARCHITECTURE.md` §10). This repository is private, so the
-published image is private too — pulling or running it requires
-authenticating to GHCR first, the same as any other private package.
+- **Dixon-Coles** is refit every week per country, on both divisions jointly over a
+  two-year time-decayed window, so a newly promoted side has a real strength estimate on
+  its first top-flight weekend.
+- **Elo** carries ratings across seasons and divisions, handing promoted and relegated
+  teams the ratings of the sides they replaced.
+- **LightGBM** and the **ensemble** are refit before each season, only on seasons where
+  their inputs were themselves out-of-sample.
+- **Bets** use the best *pre-closing* price across six named books. Prices more than 25%
+  above Pinnacle's are skipped as likely palpable errors. Bets are scored against
+  Pinnacle's Shin-de-vigged *closing* probability, and staked with the platform's own
+  25% Kelly policy.
 
-**Build it yourself** (no registry involved):
+## Engineering
+
+- **1,600+ tests, strict mypy, ruff, black, pre-commit,** and CI/CD that builds and
+  publishes a Docker image to GHCR. Statistical code is tested against closed forms,
+  ground-truth recovery on synthetic data, and the scalar reference implementations it
+  replaces.
+- **Point-in-time correctness everywhere:** a feature "as of T" can only use facts known by
+  T, enforced by the feature store's contract rather than by convention.
+- **Performance where it matters:** vectorized likelihoods with exact analytic gradients
+  made Dixon-Coles fits ~80× faster and ensemble fits ~40× faster, with the same
+  optima. The full ten-league, thirteen-season study runs in about 4 minutes on a 2-core machine (after a one-time data download).
+- **16 Architecture Decision Records** ([`docs/adr/`](docs/adr/README.md)) record why the
+  system looks the way it does, including the costs accepted.
+- NautilusTrader for execution and backtesting, confined behind a one-way integration
+  boundary that CI enforces ([ADR-0002](docs/adr/0002-nautilus-integration-boundary.md)).
+
+## Quickstart
+
+Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/). On macOS, LightGBM also needs
+`brew install libomp`.
 
 ```bash
-docker build --target prod -t soccer_quant:prod .
-docker run --rm soccer_quant:prod   # smoke-tests the image; see Dockerfile's own CMD
+make install     # create the venv, install dependencies and git hooks
+make research    # download the data, run the walk-forward study, regenerate reports/
+make dashboard   # live paper-trading terminal dashboard over a replayed odds feed
+make check       # lint, format check, strict type check, full test suite
 ```
 
-**Authenticate to GHCR**, with a
-[personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
-that has the `read:packages` scope (or, if you already use the `gh` CLI
-and it was authorized with that scope, `gh auth token` in place of
-`$GHCR_TOKEN` below):
-
-```bash
-echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
-```
-
-**Pull a specific, immutable build** by its commit SHA, or the latest
-build off `main`, or a released version:
-
-```bash
-docker pull ghcr.io/dhairyamittal8/soccer_quant:sha-<full 40-character commit SHA>
-docker pull ghcr.io/dhairyamittal8/soccer_quant:latest        # most recent main
-docker pull ghcr.io/dhairyamittal8/soccer_quant:<X.Y.Z>       # a v X.Y.Z tag push
-```
-
-**Run it**:
-
-```bash
-docker run --rm ghcr.io/dhairyamittal8/soccer_quant:latest
-```
+`make research` caches the season CSVs under `data/` and rewrites `reports/RESULTS.md`,
+`reports/summary.json` and `reports/figures/` from scratch.
 
 ## Repository layout
 
-See `docs/ARCHITECTURE.md` §4 for the full annotated layout and the
-reasoning behind it.
+```
+src/soccer_quant/
+├── data/          providers, canonical schemas, validation, storage, point-in-time feature store
+├── models/        elo_baseline, poisson, dixon_coles, bayesian, gbm, ensemble (+ log_pool)
+├── pricing/       overround removal (proportional, Shin), expected value, CLV, settlement
+├── risk/          staking policies, Monte Carlo bankroll simulation, risk metrics, risk gate
+├── backtest/      signal-time backtest engine
+├── research/      the walk-forward study and report behind reports/RESULTS.md
+├── pipelines/     live pricing and the event-driven paper-trading loop
+├── streaming/     event bus, live odds book, replay clock
+├── terminal/      Textual dashboard
+├── registry/      model registry  ·  experiment/  experiment tracking (Postgres)
+├── monitoring/    data freshness and model drift
+└── integrations/  NautilusTrader projection (the only package allowed to import it)
+```
+
+More: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (system design, including a critical
+review of its own weaknesses), [`docs/ROADMAP.md`](docs/ROADMAP.md) (milestone history) and
+[`docs/FEATURE_STORE_XG_PIPELINE.md`](docs/FEATURE_STORE_XG_PIPELINE.md).
+
+## Running the published image
+
+CI builds the `Dockerfile`'s `prod` target on every push and publishes it to the GitHub
+Container Registry on pushes to `main` and on `v*.*.*` tags:
+
+```bash
+docker build --target prod -t soccer_quant:prod .          # or build it yourself
+docker pull ghcr.io/dhairyamittal8/soccer_quant:latest      # most recent main
+docker run --rm ghcr.io/dhairyamittal8/soccer_quant:latest
+```
+
+If the package is private, authenticate first with a token that has `read:packages`:
+`echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin`.
+
+## Disclaimer
+
+This is a research project. Nothing here is betting or financial advice, and historical
+closing-line value does not guarantee future returns. Bookmakers routinely limit
+accounts that beat them.

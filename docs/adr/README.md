@@ -24,3 +24,5 @@ while implementing a milestone must be captured here *before* the code merges.
 | [0012](0012-streaming-event-architecture.md) | A push event stream alongside the pull provider port, and one in-process bus | Accepted |
 | [0013](0013-in-process-terminal-dashboard.md) | An in-process terminal dashboard, not a browser UI, for M14 | Accepted |
 | [0014](0014-dashboard-repaint-rate-cap.md) | Cap dashboard repaints to a fixed rate, decoupled from event rate | Accepted |
+| [0015](0015-live-loop-self-tracked-exposure.md) | `LiveTradingLoop` tracks its own approved-order exposure | Accepted |
+| [0016](0016-log-opinion-pool-and-walk-forward-study.md) | Log opinion pooling for the ensemble; a walk-forward study as the evidence standard | Accepted |
