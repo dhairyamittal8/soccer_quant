@@ -161,6 +161,52 @@ def closing_challenge(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _team_news_section(news: pd.DataFrame) -> str:
+    if news.empty:
+        return ""
+    view = pd.DataFrame(
+        {
+            "Test season": [
+                s if s == "Pooled" else football_data.season_label(int(s)) for s in news["season"]
+            ],
+            "Matches": [f"{n:,}" for n in news["n"]],
+            "Δ vs Pinnacle open, ×10⁻³ (95% CI)": [
+                f"{m * 1000:+.2f} [{lo * 1000:+.2f}, {hi * 1000:+.2f}]"
+                for m, lo, hi in zip(
+                    news["d_open"], news["d_open_low"], news["d_open_high"], strict=True
+                )
+            ],
+            "Δ vs Pinnacle close, ×10⁻³ (95% CI)": [
+                f"{m * 1000:+.2f} [{lo * 1000:+.2f}, {hi * 1000:+.2f}]"
+                for m, lo, hi in zip(
+                    news["d_close"], news["d_close_low"], news["d_close_high"], strict=True
+                )
+            ],
+            "Open→close gap closed": [f"{g:.0%}" for g in news["gap_closed"]],
+            "Corr. with line move": [f"{c:+.3f}" for c in news["move_corr"]],
+        }
+    )
+    return f"""
+### Team news: the first signal that beats the opening line
+
+Between the pre-closing price and kickoff, Pinnacle's probabilities move ~2.5 percentage
+points on average, and none of the models above predict any of that move. It is driven
+by news. `research.team_news` adds API-Football's injury and suspension lists (free
+plan: 2022-23 to 2024-25, the five top flights plus the Championship) and models the
+**line move** itself, with ridge regression of closing-minus-opening log-odds on each
+side's missing, doubtful, suspended and *newly* missing players. Each season is
+predicted by a model fit only on earlier seasons.
+
+{_md_table(view)}
+
+A negative Δ vs open means more accurate than Pinnacle's opening line. Pooled, team news
+beats it with a 95% CI that excludes zero, and closes part of the gap to the close. The
+predicted moves are still small (absence counts treat a backup keeper like a star
+striker), so this does not yet earn closing-line value at Pinnacle's own price.
+Weighting absences by player importance is the obvious next step.
+"""
+
+
 def _md_table(frame: pd.DataFrame, fmt: dict[str, str] | None = None) -> str:
     fmt = fmt or {}
     cols = [str(c) for c in frame.columns]
@@ -413,6 +459,7 @@ def write(result: StudyResult, out_dir: Path) -> dict[str, Any]:
         "kelly_model": model_kelly,
         "kelly_market_only": market_kelly,
         "closing_challenge": closing_challenge(test).to_dict(orient="records"),
+        "team_news": getattr(result, "team_news", pd.DataFrame()).to_dict(orient="records"),
         "timings_seconds": result.timings,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=float) + "\n")
@@ -512,7 +559,7 @@ from football-data.co.uk. **Test set:** {len(test):,} matches with a complete Pi
 
 ## Headline findings
 
-1. **No public-data model beats the sharp market on accuracy, and the stacker learns
+1. **No results-and-ratings model beats the sharp market on accuracy, and the stacker learns
    exactly that.** The log-pool ensemble is statistically indistinguishable from
    Pinnacle's opening price (Δ log loss {pool["d_ll_vs_open"] * 1000:+.2f} ×10⁻³, 95% CI
    [{pool["d_ll_low"] * 1000:+.2f}, {pool["d_ll_high"] * 1000:+.2f}]) and puts nearly all
@@ -566,6 +613,7 @@ essentially all its weight on the closing line. Everything in results, shots and
 is already in Pinnacle's final price; beating it on accuracy needs information the market
 does not have, not more models over the same data.
 
+{_team_news_section(getattr(result, "team_news", pd.DataFrame()))}
 ## 2. Over/Under 2.5 goals (Dixon-Coles scoreline model)
 
 {_md_table(ou, {"Log loss": ".4f", "Brier": ".4f", "Matches": ",d"})}

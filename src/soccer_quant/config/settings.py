@@ -175,6 +175,9 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     staking: StakingSettings = Field(default_factory=StakingSettings)
     monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
+    api_football_key: SecretStr | None = None
+    """Personal API-Football key (`SOCCER_QUANT_API_FOOTBALL_KEY`) for
+    `research.team_news`. Optional: everything else runs without it."""
 
     model_config = SettingsConfigDict(
         env_prefix="SOCCER_QUANT_",

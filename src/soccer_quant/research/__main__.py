@@ -11,7 +11,7 @@ import pickle
 import sys
 from pathlib import Path
 
-from soccer_quant.research import report, study
+from soccer_quant.research import report, study, team_news
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -25,6 +25,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="pickle the StudyResult here and reuse it if present",
     )
+    parser.add_argument(
+        "--team-news-dir",
+        type=Path,
+        default=Path("data/api_football"),
+        help="API-Football injury cache (python -m soccer_quant.research.team_news)",
+    )
     args = parser.parse_args(argv)
 
     if args.cache is not None and args.cache.exists():
@@ -32,10 +38,16 @@ def main(argv: list[str] | None = None) -> int:
         result = pickle.loads(args.cache.read_bytes())
     else:
         print("Running walk-forward study:")
-        result = study.run(args.data_dir, download=not args.no_download)
+        result = study.run(
+            args.data_dir, download=not args.no_download, team_news_dir=args.team_news_dir
+        )
         if args.cache is not None:
             args.cache.parent.mkdir(parents=True, exist_ok=True)
             args.cache.write_bytes(pickle.dumps(result))
+
+    if args.team_news_dir.exists():
+        # Cheap (seconds), so recomputed even for a cached study.
+        result.team_news = team_news.evaluate(args.team_news_dir, result.table)
 
     summary = report.write(result, args.out)
     ens = summary["betting_model"]

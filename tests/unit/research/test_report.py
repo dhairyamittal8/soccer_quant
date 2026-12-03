@@ -94,5 +94,6 @@ def test_cli_reuses_a_cached_study(tmp_path: Path) -> None:
     cache = tmp_path / "study.pkl"
     cache.write_bytes(pickle.dumps(_synthetic_result()))
     out = tmp_path / "reports"
-    assert cli.main(["--cache", str(cache), "--out", str(out)]) == 0
+    no_news = str(tmp_path / "no_team_news")
+    assert cli.main(["--cache", str(cache), "--out", str(out), "--team-news-dir", no_news]) == 0
     assert (out / "RESULTS.md").exists()

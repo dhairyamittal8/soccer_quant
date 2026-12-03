@@ -12,7 +12,7 @@ from football-data.co.uk. **Test set:** 22,956 matches with a complete Pinnacle 
 
 ## Headline findings
 
-1. **No public-data model beats the sharp market on accuracy, and the stacker learns
+1. **No results-and-ratings model beats the sharp market on accuracy, and the stacker learns
    exactly that.** The log-pool ensemble is statistically indistinguishable from
    Pinnacle's opening price (Δ log loss -0.02 ×10⁻³, 95% CI
    [-0.33, +0.30]) and puts nearly all
@@ -98,6 +98,29 @@ Fitted weights before the final season: closing_line +1.096, dixon_coles -0.001,
 essentially all its weight on the closing line. Everything in results, shots and ratings
 is already in Pinnacle's final price; beating it on accuracy needs information the market
 does not have, not more models over the same data.
+
+
+### Team news: the first signal that beats the opening line
+
+Between the pre-closing price and kickoff, Pinnacle's probabilities move ~2.5 percentage
+points on average, and none of the models above predict any of that move. It is driven
+by news. `research.team_news` adds API-Football's injury and suspension lists (free
+plan: 2022-23 to 2024-25, the five top flights plus the Championship) and models the
+**line move** itself, with ridge regression of closing-minus-opening log-odds on each
+side's missing, doubtful, suspended and *newly* missing players. Each season is
+predicted by a model fit only on earlier seasons.
+
+| Test season | Matches | Δ vs Pinnacle open, ×10⁻³ (95% CI) | Δ vs Pinnacle close, ×10⁻³ (95% CI) | Open→close gap closed | Corr. with line move |
+|:---|:---|:---|:---|:---|:---|
+| 2023-24 | 2,304 | -0.49 [-0.95, -0.03] | +2.99 [+0.48, +5.28] | 14% | +0.143 |
+| 2024-25 | 2,304 | -0.31 [-0.90, +0.28] | +1.99 [-0.82, +4.77] | 13% | +0.165 |
+| Pooled | 4,608 | -0.40 [-0.78, -0.05] | +2.49 [+0.62, +4.40] | 14% | +0.153 |
+
+A negative Δ vs open means more accurate than Pinnacle's opening line. Pooled, team news
+beats it with a 95% CI that excludes zero, and closes part of the gap to the close. The
+predicted moves are still small (absence counts treat a backup keeper like a star
+striker), so this does not yet earn closing-line value at Pinnacle's own price.
+Weighting absences by player importance is the obvious next step.
 
 ## 2. Over/Under 2.5 goals (Dixon-Coles scoreline model)
 

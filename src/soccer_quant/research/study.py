@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from soccer_quant.research import betting, football_data, stacking, walkforward
+from soccer_quant.research import betting, football_data, stacking, team_news, walkforward
 
 FIRST_SEASON = 2012
 VALIDATION_SEASONS: tuple[int, ...] = (2016, 2017, 2018)
@@ -63,11 +63,14 @@ class StudyResult:
     market_strategy_grid: pd.DataFrame
     timings: dict[str, float] = field(default_factory=dict)
     closing_challenge_weights: pd.DataFrame = field(default_factory=pd.DataFrame)
+    team_news: pd.DataFrame = field(default_factory=pd.DataFrame)
+    """`research.team_news.evaluate` output; empty without an API-Football cache."""
 
 
 def run(
     data_dir: Path,
     *,
+    team_news_dir: Path | None = None,
     last_season: int = max(TEST_SEASONS),
     download: bool = True,
     log: Callable[[str], None] = print,
@@ -162,6 +165,12 @@ def run(
     )
     stage("strategy selection", t)
 
+    news = pd.DataFrame()
+    if team_news_dir is not None and team_news_dir.exists():
+        t = time.perf_counter()
+        news = team_news.evaluate(team_news_dir, table)
+        stage("team news (API-Football)", t)
+
     return StudyResult(
         table=table,
         xi=xi,
@@ -173,6 +182,7 @@ def run(
         market_strategy=market_strategy,
         market_strategy_grid=market_grid,
         timings=timings,
+        team_news=news,
     )
 
 

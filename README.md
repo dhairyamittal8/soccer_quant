@@ -46,7 +46,7 @@ Every modelling and strategy decision was made on 2016-19; the **22,956 matches 
 
 ### What the study found
 
-1. **No public-data model beats the sharp market on accuracy, and the ensemble learns
+1. **No model built on results, shots and ratings beats the sharp market, and the ensemble learns
    that on its own.** The log-pool ensemble ties Pinnacle's opening price and puts a weight
    of about 1.1 on the market and about 0 on everything else. Results-and-shots data
    carries no information the opening line hasn't already priced.
@@ -55,13 +55,21 @@ Every modelling and strategy decision was made on 2016-19; the **22,956 matches 
    of probabilities can't reproduce even one of its sources. Replacing it with
    **logarithmic opinion pooling**, which nests every source exactly, closed a 12×10⁻³
    log-loss gap ([ADR-0016](docs/adr/0016-log-opinion-pool-and-walk-forward-study.md)).
-3. **The closing line can't be beaten on accuracy with public data, and this is tested
+3. **The closing line can't be beaten on accuracy with results-and-ratings models, and this is tested
    directly rather than assumed.** Given Pinnacle's closing probabilities *plus*
    Dixon-Coles, Elo and LightGBM, the ensemble keeps a weight of about 1.1 on the closing
    line and about 0 on the models, and ties it in every split: Δ +0.16×10⁻³ overall,
    +0.02 in top flights, +0.29 in second divisions, with every 95% CI spanning zero.
    Results, shots and ratings are fully priced in by kickoff.
-4. **The edge is in execution, not prediction.** Comparing six bookmakers' pre-closing
+4. **Team news is the first signal that beats the opening line.** Odds move ~2.5
+   percentage points between the pre-closing price and kickoff, and the models above
+   predict none of that move. Adding API-Football's injury and suspension lists, and
+   modelling the line move itself, beats Pinnacle's opening price on 4,608 held-out
+   matches (2023-25, five top flights plus the Championship): Δ log loss −0.40×10⁻³,
+   95% CI [−0.78, −0.05], closing about 14% of the gap to the close. The moves it predicts
+   are still too small to bet profitably at Pinnacle's own price; weighting absences by
+   player importance is next.
+5. **The edge is in execution, not prediction.** Comparing six bookmakers' pre-closing
    prices against Pinnacle's de-vigged line beat Pinnacle's *closing* price on 73% of
    held-out bets, with mean closing-line value of +4.9% and a 95% CI well clear of
    zero. Closing-line value is the low-variance evidence of skill that professional
@@ -156,6 +164,13 @@ make dashboard   # live paper-trading terminal dashboard over a replayed odds fe
 make check       # lint, format check, strict type check, full test suite
 ```
 
+Optional team-news data: put a free [API-Football](https://dashboard.api-football.com) key in
+`.env` as `SOCCER_QUANT_API_FOOTBALL_KEY=...`, then run
+`uv run python -m soccer_quant.research.team_news`. It downloads the injury lists (30
+requests, inside the free plan's 100 a day), caches every response, and stops at the first
+API error. `make research` picks the cache up automatically. The raw data is yours to use
+under API-Football's terms and is never committed.
+
 `make research` caches the season CSVs under `data/` and rewrites `reports/RESULTS.md`,
 `reports/summary.json` and `reports/figures/` from scratch.
 
@@ -168,7 +183,7 @@ src/soccer_quant/
 ├── pricing/       overround removal (proportional, Shin), expected value, CLV, settlement
 ├── risk/          staking policies, Monte Carlo bankroll simulation, risk metrics, risk gate
 ├── backtest/      signal-time backtest engine
-├── research/      the walk-forward study and report behind reports/RESULTS.md
+├── research/      the walk-forward study, team-news line-move model, and report
 ├── pipelines/     live pricing and the event-driven paper-trading loop
 ├── streaming/     event bus, live odds book, replay clock
 ├── terminal/      Textual dashboard
