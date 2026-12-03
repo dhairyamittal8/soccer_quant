@@ -123,7 +123,8 @@ def test_full_study_and_report(data_dir: Path, tmp_path: Path) -> None:
     test = study.evaluable(result.table, study.TEST_SEASONS)
     assert len(test) > 1000
     assert result.xi in study.XI_CANDIDATES
-    assert set(result.ensemble_weights["source"]) == set(stacking.SOURCES)
+    assert set(result.ensemble_weights["source"]) == set(stacking.BASE_SOURCES)
+    assert "closing_line" in set(result.closing_challenge_weights["source"])
     # Every prediction column is a probability distribution where present.
     for cols in study.MODEL_COLUMNS.values():
         probs = test[list(cols)].to_numpy(dtype=float)

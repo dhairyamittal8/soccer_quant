@@ -8,6 +8,7 @@ in the world.**
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-2a6db2)
 ![tests](https://img.shields.io/badge/tests-1%2C600%2B-brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 Elo, Dixon-Coles, a Bayesian hierarchical model, LightGBM and a stacking ensemble feed a
 pricing layer (Shin de-vigging, expected value, closing-line value), a risk layer
@@ -31,7 +32,8 @@ Every modelling and strategy decision was made on 2016-19; the **22,956 matches 
 | LightGBM (38 features) | 1.0139 | 0.2058 | +4.1 [+2.6, +5.4] |
 | **Log-pool ensemble** | **1.0099** | **0.2049** | **−0.0 [−0.3, +0.3]**, a statistical tie |
 | Pinnacle opening price | 1.0099 | 0.2049 | benchmark |
-| Pinnacle closing price | 1.0071 | 0.2041 | −2.8 [−3.9, −1.7] |
+| Closing price + every model | 1.0073 | 0.2041 | −2.6 [−3.8, −1.4] |
+| Pinnacle closing price | 1.0071 | 0.2041 | −2.8 [−3.8, −1.7] |
 
 ![Out-of-sample accuracy](reports/figures/model_skill.png)
 
@@ -53,12 +55,26 @@ Every modelling and strategy decision was made on 2016-19; the **22,956 matches 
    of probabilities can't reproduce even one of its sources. Replacing it with
    **logarithmic opinion pooling**, which nests every source exactly, closed a 12×10⁻³
    log-loss gap ([ADR-0016](docs/adr/0016-log-opinion-pool-and-walk-forward-study.md)).
-3. **The edge is in execution, not prediction.** Comparing six bookmakers' pre-closing
+3. **The closing line can't be beaten on accuracy with public data, and this is tested
+   directly rather than assumed.** Given Pinnacle's closing probabilities *plus*
+   Dixon-Coles, Elo and LightGBM, the ensemble keeps a weight of about 1.1 on the closing
+   line and about 0 on the models, and ties it in every split: Δ +0.16×10⁻³ overall,
+   +0.02 in top flights, +0.29 in second divisions, with every 95% CI spanning zero.
+   Results, shots and ratings are fully priced in by kickoff.
+4. **The edge is in execution, not prediction.** Comparing six bookmakers' pre-closing
    prices against Pinnacle's de-vigged line beat Pinnacle's *closing* price on 73% of
    held-out bets, with mean closing-line value of +4.9% and a 95% CI well clear of
    zero. Closing-line value is the low-variance evidence of skill that professional
    bettors use. Profit itself is positive but, on a few hundred bets, not statistically
-   significant, and the report says so.
+   significant, and the report says so. This independently reproduces the finding of
+   Kaunitz, Zhong & Kreiner (2017), *[Beating the bookies with their own
+   numbers](https://arxiv.org/abs/1710.02824)*, whose real-money version worked until
+   bookmakers restricted their accounts.
+
+**For scale:** industry estimates put long-term profitable sports bettors at roughly 3-5%
+of all bettors. Consistently positive closing-line value is the standard signature of
+that small group. This backtest shows it on held-out data, with the caveats in
+[`reports/RESULTS.md`](reports/RESULTS.md) (soft books limit winners; a few hundred bets).
 
 The honest framing matters here: a model claiming "70% accuracy" on football is either
 predicting something trivial or leaking the future. This study reports proper scoring
@@ -178,6 +194,10 @@ docker run --rm ghcr.io/dhairyamittal8/soccer_quant:latest
 
 If the package is private, authenticate first with a token that has `read:packages`:
 `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin`.
+
+## License
+
+[MIT](LICENSE) © 2026 Dhairya Mittal
 
 ## Disclaimer
 

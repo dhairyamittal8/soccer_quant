@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-06
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 - Related: ADR-0012 (push event stream and one in-process bus)
 
 ## Context

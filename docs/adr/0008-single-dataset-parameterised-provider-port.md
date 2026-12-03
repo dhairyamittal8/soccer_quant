@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-02
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 - Supersedes: `ARCHITECTURE.md` §5.2 as written in v1
 
 ## Context

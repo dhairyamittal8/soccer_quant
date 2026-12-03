@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-08
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 - Related: ADR-0012 (push event stream), ADR-0013 (in-process terminal
   dashboard), ROADMAP M12 (`risk/gate.py`'s `FixtureCorrelationLimit`)
 

@@ -1,7 +1,7 @@
 # soccer_quant — Engineering Design Document
 
 Status: **v2 — architecture decisions locked, approved through Milestone 2**
-Owner: rohil@ercindia.com
+Owner: Dhairya Mittal
 Last updated: 2026-08-02
 
 Changes in v2: the six open architectural decisions are resolved and recorded

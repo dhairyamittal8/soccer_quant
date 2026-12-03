@@ -42,6 +42,7 @@ from football-data.co.uk. **Test set:** 22,956 matches with a complete Pinnacle 
 | Log-pool ensemble | 1.0099 | 0.6044 | 0.2049 | 49.6% | 0.0021 | -0.02 [-0.33, +0.30] |
 | Pinnacle opening | 1.0099 | 0.6044 | 0.2049 | 49.7% | 0.0020 | benchmark |
 | Pinnacle closing | 1.0071 | 0.6026 | 0.2041 | 50.0% | 0.0033 | -2.80 [-3.85, -1.74] |
+| Closing line + all models | 1.0073 | 0.6026 | 0.2041 | 49.9% | 0.0037 | -2.63 [-3.79, -1.45] |
 
 ![Model skill](figures/model_skill.png)
 
@@ -61,6 +62,7 @@ calibration error.
 | Log-pool ensemble | 0.9715 | 0.5773 | 0.1959 | 53.5% | 0.0032 | -0.20 [-0.61, +0.22] |
 | Pinnacle opening | 0.9717 | 0.5775 | 0.1960 | 53.6% | 0.0040 | benchmark |
 | Pinnacle closing | 0.9690 | 0.5758 | 0.1952 | 53.9% | 0.0042 | -2.72 [-4.22, -1.23] |
+| Closing line + all models | 0.9690 | 0.5757 | 0.1952 | 53.8% | 0.0033 | -2.70 [-4.44, -0.96] |
 
 ### By league (log loss)
 
@@ -79,6 +81,24 @@ calibration error.
 
 ![Calibration](figures/calibration.png)
 
+### Can anything beat the closing line?
+
+The closing price is something you can bet at (just before kickoff), so it is a fair
+input. The log pool is given Pinnacle's closing probabilities **plus** Dixon-Coles,
+Elo and LightGBM, refit each season exactly like the main ensemble, and asked to improve
+on the closing line alone:
+
+| Matches | n | Δ log loss vs Pinnacle close, ×10⁻³ (95% CI) | Verdict |
+|:---|---:|:---|:---|
+| All ten leagues | 22,956 | +0.16 [-0.14, +0.48] | statistical tie |
+| Top flights | 10,699 | +0.02 [-0.42, +0.46] | statistical tie |
+| Second divisions | 12,257 | +0.29 [-0.13, +0.72] | statistical tie |
+
+Fitted weights before the final season: closing_line +1.096, dixon_coles -0.001, elo -0.099, lightgbm +0.022. The pool keeps
+essentially all its weight on the closing line. Everything in results, shots and ratings
+is already in Pinnacle's final price; beating it on accuracy needs information the market
+does not have, not more models over the same data.
+
 ## 2. Over/Under 2.5 goals (Dixon-Coles scoreline model)
 
 | Model | Log loss | Brier | Matches |
@@ -96,6 +116,9 @@ seasons by mean CLV. Prices more than 25% above Pinnacle's
 own price are skipped as likely palpable errors. CLV is measured against Pinnacle's
 Shin-de-vigged closing probability. **Market-only line shopping** uses Pinnacle's opening
 probabilities in place of the model's, which isolates what pure price comparison earns.
+It is the same idea as Kaunitz, Zhong & Kreiner (2017), *Beating the bookies with their
+own numbers* ([arXiv:1710.02824](https://arxiv.org/abs/1710.02824)), whose real-money
+version of it worked until bookmakers restricted their accounts.
 
 | Signal | Rule (chosen on validation) | Bets | Mean CLV | CLV 95% CI | Beat close | Flat ROI | ROI 95% CI | P(ROI ≤ 0) | Avg odds |
 |:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|
@@ -172,11 +195,11 @@ would reproduce that source exactly):
 
 | Stage | Seconds |
 |:---|---:|
-| load 50,808 matches | 6.3 |
-| elo + form | 19.8 |
-| select xi -> 0.003 | 99.9 |
-| dixon-coles walk-forward | 47.6 |
-| lightgbm expanding window | 25.6 |
+| load 50,808 matches | 9.9 |
+| elo + form | 18.7 |
+| select xi -> 0.003 | 95.1 |
+| dixon-coles walk-forward | 47.4 |
+| lightgbm expanding window | 20.8 |
 | linear stacking (M10) | 5.6 |
-| log-pool ensemble | 6.1 |
-| strategy selection | 0.3 |
+| log-pool ensemble + closing challenge | 10.3 |
+| strategy selection | 0.2 |

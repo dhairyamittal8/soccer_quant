@@ -128,6 +128,39 @@ def over_under_scores(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+CHALLENGER = "Closing line + all models"
+
+
+def closing_challenge(frame: pd.DataFrame) -> pd.DataFrame:
+    """Does adding every model to Pinnacle's *closing* price improve on it?
+    Δ log loss of the log pool over (closing line, Dixon-Coles, Elo, LightGBM)
+    versus the closing line alone, with a matchweek-block bootstrap CI."""
+    rows = []
+    for label, sub in (
+        ("All ten leagues", frame),
+        ("Top flights", frame[frame["tier"] == 1]),
+        ("Second divisions", frame[frame["tier"] == 2]),
+    ):
+        actual = evaluation.outcome_indices(sub["result"])
+        challenger = evaluation.log_loss(sub[list(MODEL_COLUMNS[CHALLENGER])].to_numpy(), actual)
+        closing = evaluation.log_loss(
+            sub[list(MODEL_COLUMNS["Pinnacle closing"])].to_numpy(), actual
+        )
+        mean, low, high = evaluation.paired_bootstrap(challenger, closing, week_groups(sub))
+        verdict = "better" if high < 0 else "worse" if low > 0 else "statistical tie"
+        rows.append(
+            {
+                "Matches": label,
+                "n": len(sub),
+                "Δ log loss vs Pinnacle close, ×10⁻³ (95% CI)": (
+                    f"{mean * 1000:+.2f} [{low * 1000:+.2f}, {high * 1000:+.2f}]"
+                ),
+                "Verdict": verdict,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def _md_table(frame: pd.DataFrame, fmt: dict[str, str] | None = None) -> str:
     fmt = fmt or {}
     cols = [str(c) for c in frame.columns]
@@ -198,6 +231,7 @@ def _fig_skill(scores: pd.DataFrame, path: Path) -> None:
         "LightGBM",
         BETTING_MODEL,
         "Pinnacle opening",
+        CHALLENGER,
         "Pinnacle closing",
     ]
     lookup = dict(zip(scores["model"], scores["log_loss"], strict=True))
@@ -206,15 +240,15 @@ def _fig_skill(scores: pd.DataFrame, path: Path) -> None:
     colors = [
         BLUE if m == BETTING_MODEL else ORANGE if m.startswith("Pinnacle") else MUTED for m in order
     ]
-    fig, ax = plt.subplots(figsize=(8, 3.9), dpi=160)
+    fig, ax = plt.subplots(figsize=(8, 4.3), dpi=160)
     ys = np.arange(len(order))[::-1]
     ax.barh(ys, gaps, color=colors, height=0.56)
     ax.set_yticks(ys, order)
     for y, v in zip(ys, gaps, strict=True):
-        label = "benchmark" if abs(v) < 1e-9 else f"+{v:.1f}"
+        label = "benchmark" if abs(v) < 1e-9 else f"{v:+.1f}"
         ax.text(v + 0.3, y, label, va="center", fontsize=9, color=INK)
     _style(ax, grid_axis="x")
-    ax.set_xlim(0, max(gaps) * 1.15)
+    ax.set_xlim(min(0.0, *gaps), max(gaps) * 1.15)
     ax.set_xlabel(
         "Log loss above Pinnacle's closing line, ×10⁻³ (lower is better)", color=INK_2, fontsize=9
     )
@@ -378,6 +412,7 @@ def write(result: StudyResult, out_dir: Path) -> dict[str, Any]:
         "betting_market_only": asdict(market_summary),
         "kelly_model": model_kelly,
         "kelly_market_only": market_kelly,
+        "closing_challenge": closing_challenge(test).to_dict(orient="records"),
         "timings_seconds": result.timings,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=float) + "\n")
@@ -395,6 +430,7 @@ def write(result: StudyResult, out_dir: Path) -> dict[str, Any]:
             market_kelly=market_kelly,
             per_season=per_season,
             by_book=by_book,
+            challenge=closing_challenge(test),
         )
     )
     return summary
@@ -414,6 +450,7 @@ def _markdown(
     market_kelly: dict[str, float],
     per_season: pd.DataFrame,
     by_book: pd.DataFrame,
+    challenge: pd.DataFrame,
 ) -> str:
     weights = result.ensemble_weights.pivot(index="season", columns="source", values="weight")
     weights.index = pd.Index([football_data.season_label(int(s)) for s in weights.index])
@@ -452,6 +489,13 @@ def _markdown(
     runtime = pd.DataFrame(
         {"Stage": list(result.timings), "Seconds": list(result.timings.values())}
     )
+    challenge_weights = ""
+    cw = result.closing_challenge_weights
+    if not cw.empty:
+        latest = cw[cw["season"] == cw["season"].max()]
+        challenge_weights = ", ".join(
+            f"{src} {w:+.3f}" for src, w in zip(latest["source"], latest["weight"], strict=True)
+        )
     xi_line = ", ".join(f"ξ = {k:g} → {v:.4f}" for k, v in result.xi_scores.items())
 
     return f"""# Results
@@ -508,6 +552,20 @@ calibration error.
 
 ![Calibration](figures/calibration.png)
 
+### Can anything beat the closing line?
+
+The closing price is something you can bet at (just before kickoff), so it is a fair
+input. The log pool is given Pinnacle's closing probabilities **plus** Dixon-Coles,
+Elo and LightGBM, refit each season exactly like the main ensemble, and asked to improve
+on the closing line alone:
+
+{_md_table(challenge, {"n": ",d"})}
+
+Fitted weights before the final season: {challenge_weights or "n/a"}. The pool keeps
+essentially all its weight on the closing line. Everything in results, shots and ratings
+is already in Pinnacle's final price; beating it on accuracy needs information the market
+does not have, not more models over the same data.
+
 ## 2. Over/Under 2.5 goals (Dixon-Coles scoreline model)
 
 {_md_table(ou, {"Log loss": ".4f", "Brier": ".4f", "Matches": ",d"})}
@@ -521,6 +579,9 @@ seasons by mean CLV. Prices more than {betting.MAX_PRICE_RATIO - 1:.0%} above Pi
 own price are skipped as likely palpable errors. CLV is measured against Pinnacle's
 Shin-de-vigged closing probability. **{MARKET_ONLY}** uses Pinnacle's opening
 probabilities in place of the model's, which isolates what pure price comparison earns.
+It is the same idea as Kaunitz, Zhong & Kreiner (2017), *Beating the bookies with their
+own numbers* ([arXiv:1710.02824](https://arxiv.org/abs/1710.02824)), whose real-money
+version of it worked until bookmakers restricted their accounts.
 
 {bets_table}
 

@@ -47,6 +47,7 @@ MODEL_COLUMNS: dict[str, tuple[str, str, str]] = {
     "Log-pool ensemble": ("lp_H", "lp_D", "lp_A"),
     "Pinnacle opening": ("p_open_H", "p_open_D", "p_open_A"),
     "Pinnacle closing": ("p_close_H", "p_close_D", "p_close_A"),
+    "Closing line + all models": ("cx_H", "cx_D", "cx_A"),
 }
 
 
@@ -61,6 +62,7 @@ class StudyResult:
     market_strategy: betting.Strategy
     market_strategy_grid: pd.DataFrame
     timings: dict[str, float] = field(default_factory=dict)
+    closing_challenge_weights: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def run(
@@ -139,8 +141,16 @@ def run(
         combiner="log_pool",
         prefix="lp",
     )
-    table = pd.concat([table, linear, pooled], axis=1)
-    stage("log-pool ensemble", t)
+    challenge, challenge_fits = stacking.ensemble_predictions(
+        table,
+        first_fit_season=fit_from,
+        first_predict_season=predict_from,
+        sources=("closing_line", "dixon_coles", "elo", "lightgbm"),
+        combiner="log_pool",
+        prefix="cx",
+    )
+    table = pd.concat([table, linear, pooled, challenge], axis=1)
+    stage("log-pool ensemble + closing challenge", t)
 
     t = time.perf_counter()
     validation = evaluable(table, VALIDATION_SEASONS)
@@ -157,6 +167,7 @@ def run(
         xi=xi,
         xi_scores=xi_scores,
         ensemble_weights=stacking.weights_table(fitted),
+        closing_challenge_weights=stacking.weights_table(challenge_fits),
         strategy=strategy,
         strategy_grid=grid,
         market_strategy=market_strategy,

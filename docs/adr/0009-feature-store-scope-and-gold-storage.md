@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-03
-- Deciders: rohil@ercindia.com
+- Deciders: Dhairya Mittal
 
 ## Context
 

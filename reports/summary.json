@@ -102,6 +102,18 @@
       "d_ll_low": -0.0038485691307156714,
       "d_ll_high": -0.0017419115070387743,
       "n": 22956
+    },
+    {
+      "model": "Closing line + all models",
+      "log_loss": 1.0072563641818852,
+      "brier": 0.6026029584123225,
+      "rps": 0.2040876804738084,
+      "accuracy": 0.49899808328977174,
+      "ece": 0.003702728611517546,
+      "d_ll_vs_open": -0.002633376607607031,
+      "d_ll_low": -0.003792664965390507,
+      "d_ll_high": -0.0014455334919142322,
+      "n": 22956
     }
   ],
   "scores_top_flight": [
@@ -188,6 +200,18 @@
       "d_ll_low": -0.004221435613350026,
       "d_ll_high": -0.0012279597816675797,
       "n": 10699
+    },
+    {
+      "model": "Closing line + all models",
+      "log_loss": 0.9690087799086836,
+      "brier": 0.5757192534536719,
+      "rps": 0.19519025634394616,
+      "accuracy": 0.537994205065894,
+      "ece": 0.003251473001884295,
+      "d_ll_vs_open": -0.0027046205759275743,
+      "d_ll_low": -0.00443738997488049,
+      "d_ll_high": -0.0009581151969099089,
+      "n": 10699
     }
   ],
   "betting_model": {
@@ -226,14 +250,34 @@
     "max_drawdown": 0.15031369774846493,
     "cagr": 0.05176593969730536
   },
+  "closing_challenge": [
+    {
+      "Matches": "All ten leagues",
+      "n": 22956,
+      "\u0394 log loss vs Pinnacle close, \u00d710\u207b\u00b3 (95% CI)": "+0.16 [-0.14, +0.48]",
+      "Verdict": "statistical tie"
+    },
+    {
+      "Matches": "Top flights",
+      "n": 10699,
+      "\u0394 log loss vs Pinnacle close, \u00d710\u207b\u00b3 (95% CI)": "+0.02 [-0.42, +0.46]",
+      "Verdict": "statistical tie"
+    },
+    {
+      "Matches": "Second divisions",
+      "n": 12257,
+      "\u0394 log loss vs Pinnacle close, \u00d710\u207b\u00b3 (95% CI)": "+0.29 [-0.13, +0.72]",
+      "Verdict": "statistical tie"
+    }
+  ],
   "timings_seconds": {
-    "load 50,808 matches": 6.263042963000316,
-    "elo + form": 19.84626523900033,
-    "select xi -> 0.003": 99.89118165299988,
-    "dixon-coles walk-forward": 47.64406272799988,
-    "lightgbm expanding window": 25.569542747000014,
-    "linear stacking (M10)": 5.6201600379999945,
-    "log-pool ensemble": 6.063087899999573,
-    "strategy selection": 0.28807672799985085
+    "load 50,808 matches": 9.852696072000015,
+    "elo + form": 18.683918465999994,
+    "select xi -> 0.003": 95.05756396799998,
+    "dixon-coles walk-forward": 47.432743534000025,
+    "lightgbm expanding window": 20.774194061000003,
+    "linear stacking (M10)": 5.614436792999982,
+    "log-pool ensemble + closing challenge": 10.307339786,
+    "strategy selection": 0.2182698260000393
   }
 }

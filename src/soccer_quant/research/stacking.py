@@ -38,8 +38,15 @@ SOURCES: dict[str, tuple[str, str, str]] = {
     "dixon_coles": ("dc_H", "dc_D", "dc_A"),
     "elo": ("elo_H", "elo_D", "elo_A"),
     "lightgbm": ("gbm_H", "gbm_D", "gbm_A"),
+    "closing_line": ("p_close_H", "p_close_D", "p_close_A"),
 }
 """Ensemble inputs: name -> the (home, draw, away) probability columns."""
+
+BASE_SOURCES: tuple[str, ...] = ("market", "dixon_coles", "elo", "lightgbm")
+"""What the ensemble combines by default: everything known when the
+pre-closing price is on offer. `closing_line` is used only by the study's
+closing-line challenge, which asks whether the models add anything to
+Pinnacle's final price."""
 
 _FORM_STATS = ("gf", "ga", "sf", "sa", "stf", "sta", "pts")
 
@@ -145,7 +152,7 @@ def ensemble_predictions(
     *,
     first_fit_season: int,
     first_predict_season: int,
-    sources: Sequence[str] = tuple(SOURCES),
+    sources: Sequence[str] = BASE_SOURCES,
     combiner: Combiner = "linear",
     prefix: str = "ens",
 ) -> tuple[pd.DataFrame, dict[int, FittedCombiner]]:

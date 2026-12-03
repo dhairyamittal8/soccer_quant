@@ -41,7 +41,7 @@ def _synthetic_result(seed: int = 0) -> study.StudyResult:
                 row[f"ps_open_{o}"] = 1 / (v * 1.04)
                 row[f"best_open_{o}"] = 1 / (v * 1.04) * rng.choice([1.0, 1.1])
                 row[f"best_open_book_{o}"] = "WH"
-            for prefix in ("elo", "dc", "gbm", "ens", "lp"):
+            for prefix in ("elo", "dc", "gbm", "ens", "lp", "cx"):
                 p = np.clip(fair + rng.normal(0, 0.03, 3), 0.02, None)
                 p = p / p.sum()
                 for o, v in zip("HDA", p, strict=True):
@@ -67,6 +67,7 @@ def _synthetic_result(seed: int = 0) -> study.StudyResult:
         market_strategy=strategy,
         market_strategy_grid=pd.DataFrame(),
         timings={"load": 1.0},
+        closing_challenge_weights=weights,
     )
 
 
