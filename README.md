@@ -113,6 +113,11 @@ scored against Betfair's closing price:
 | Line shopping vs Betfair, 2026-27 to date | 9 | +7.0% [+1.4%, +10.3%] | 78% |
 | Model-driven value bets, 2025-26 | 42 | −3.3% [−6.2%, +0.0%] | 33% |
 
+A GitHub Action (`.github/workflows/live-board.yml`) runs the board every Friday and
+Tuesday on GitHub's free runners and archives each snapshot in
+[`track-record/`](track-record/README.md): a public, timestamped record of every price
+and value bet before kickoff.
+
 Model-driven value bets lost to the close out of sample, so the live board does not use
 them. Line shopping still beats the close, but opportunities against Betfair are rare
 (about one a month across ten leagues), so the samples are small.

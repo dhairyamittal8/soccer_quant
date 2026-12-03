@@ -132,9 +132,11 @@ What this means:
 
 ## Next steps, in order of value
 
-1. **Merge the PR**, then run `make live` on Fridays (or set up a scheduled job: a
-   GitHub Action on a cron is the free option) and keep the boards. Months of honest
-   live CLV are the strongest evidence this project can produce.
+1. **Done after this handoff:** the PR was merged, and `.github/workflows/live-board.yml`
+   now runs the live board every Friday and Tuesday (18:17 UTC) on GitHub's free runners,
+   committing each snapshot to `track-record/`. First entry: 2026-12-03. Check the
+   Actions tab occasionally; if a run fails, "Run workflow" re-runs it by hand.
+   The API-Football account is still **suspended**; its key was reset on 2026-12-03.
 2. **Get a free The Odds API key**, for real-time odds on the full slate.
 3. **Weight absences by player importance** (minutes, xG/xA, or market value).
    This is the most promising route toward matching the closing line, because news is
