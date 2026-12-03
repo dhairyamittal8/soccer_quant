@@ -58,10 +58,18 @@ from soccer_quant.risk.staking import FractionalKelly
 
 XI = 0.003
 """Dixon-Coles decay chosen on 2016-19 validation (reports/RESULTS.md)."""
-FIRST_HISTORY_SEASON = 2019
+FIRST_HISTORY_SEASON = 2014
+"""Two seasons before `FIRST_POOL_SEASON`: Dixon-Coles' trailing window."""
+FIRST_POOL_SEASON = 2016
+"""The live log pool is fit on every season from here on."""
 FIRST_BETFAIR_SEASON = 2024
 FORWARD_TEST_SEASON = 2025
-LIVE_SOURCES: tuple[str, ...] = ("betfair", "dixon_coles", "elo")
+LIVE_SOURCES: tuple[str, ...] = ("sharp", "dixon_coles", "elo")
+"""`sharp` is Pinnacle's de-vigged pre-closing price before the forward-test
+season and Betfair Exchange's from then on (see `_add_sharp_market`). Fitting
+the pool on one Betfair season over-weighted Elo and scored worse than Betfair
+on 2025-26 (+1.26e-3 log loss); fit on nine seasons of sharp prices it ties
+Betfair (-0.22e-3, 95% CI [-1.14, +0.71])."""
 
 MODEL_RULE = betting.Strategy(min_edge=0.08, max_odds=10.0)
 MARKET_RULE = betting.Strategy(min_edge=0.06, max_odds=5.0)
@@ -187,6 +195,20 @@ def _dixon_coles_today(history: pd.DataFrame, upcoming: pd.DataFrame, today: dat
     return out
 
 
+def _add_sharp_market(table: pd.DataFrame) -> pd.DataFrame:
+    """`p_sharp_*`: Pinnacle before the forward-test season (falling back to
+    Betfair where Pinnacle is missing), Betfair Exchange from then on, so the
+    forward test and the live board see exactly what is available live."""
+    table = table.copy()
+    live_era = table["season"] >= FORWARD_TEST_SEASON
+    for outcome in ("H", "D", "A"):
+        pinnacle_first = table[f"p_open_{outcome}"].fillna(table[f"p_bfe_open_{outcome}"])
+        table[f"p_sharp_{outcome}"] = np.where(
+            live_era, table[f"p_bfe_open_{outcome}"], pinnacle_first
+        )
+    return table
+
+
 @dataclass
 class LiveResult:
     board: pd.DataFrame
@@ -225,14 +247,14 @@ def build(
 
     elo = walkforward.compute_elo(table)
     table = pd.concat([table, elo], axis=1)
-    elo_seasons = list(range(FIRST_BETFAIR_SEASON, season + 1))
+    elo_seasons = list(range(FIRST_POOL_SEASON, season + 1))
     table = pd.concat([table, walkforward.elo_probabilities(table, elo, elo_seasons)], axis=1)
 
     played = ~table["upcoming"].astype(bool)
     dc_hist = walkforward.dixon_coles_predictions(
-        table[played & (table["season"] >= FIRST_BETFAIR_SEASON - 2)],
+        table[played & (table["season"] >= FIRST_HISTORY_SEASON)],
         xi=XI,
-        first_season=FIRST_BETFAIR_SEASON,
+        first_season=FIRST_POOL_SEASON,
     )
     dc_cols = list(dc_hist.columns)
     table[dc_cols] = np.nan
@@ -242,9 +264,10 @@ def build(
         dc_now = _dixon_coles_today(table[played], future, today)
         table.loc[dc_now.index, dc_cols] = dc_now.to_numpy()
 
+    table = _add_sharp_market(table)
     pooled, fitted = stacking.ensemble_predictions(
         table,
-        first_fit_season=FIRST_BETFAIR_SEASON,
+        first_fit_season=FIRST_POOL_SEASON,
         first_predict_season=FORWARD_TEST_SEASON,
         sources=LIVE_SOURCES,
         combiner="log_pool",

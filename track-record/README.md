@@ -3,8 +3,8 @@
 Every snapshot of the live board, archived by `.github/workflows/live-board.yml`
 (Fridays and Tuesdays, plus manual runs). Each folder is the board exactly as it
 stood before kickoff: fair prices, best available prices and any value bets.
-Those bets' closing-line value is scored in later boards' **Forward test** section,
-once football-data.co.uk publishes the closing prices.
+Every run grades all archived picks against the results and Betfair Exchange's
+closing price in **[SCORECARD.md](SCORECARD.md)**.
 
 | Date | Board | Value bets |
 |:---|:---|---:|

@@ -40,6 +40,7 @@ SOURCES: dict[str, tuple[str, str, str]] = {
     "lightgbm": ("gbm_H", "gbm_D", "gbm_A"),
     "closing_line": ("p_close_H", "p_close_D", "p_close_A"),
     "betfair": ("p_bfe_open_H", "p_bfe_open_D", "p_bfe_open_A"),
+    "sharp": ("p_sharp_H", "p_sharp_D", "p_sharp_A"),
 }
 """Ensemble inputs: name -> the (home, draw, away) probability columns."""
 
