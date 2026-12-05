@@ -1,6 +1,6 @@
 # Live track record: scorecard
 
-_Updated 2026-12-03 by `python -m soccer_quant.research.track_record`. Every pick the live_
+_Updated 2026-12-05 by `python -m soccer_quant.research.track_record`. Every pick the live_
 _board published before kickoff, graded against the result and Betfair Exchange's_
 _closing price. Picks on more than one board count once, at the first price._
 
