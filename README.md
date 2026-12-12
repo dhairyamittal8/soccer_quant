@@ -194,6 +194,7 @@ Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/). On macOS, LightGBM
 ```bash
 make install     # create the venv, install dependencies and git hooks
 make research    # download the data, run the walk-forward study, regenerate reports/
+make analytics   # load the study into DuckDB, run sql/, check it against the pandas code
 make dashboard   # live paper-trading terminal dashboard over a replayed odds feed
 make check       # lint, format check, strict type check, full test suite
 ```
@@ -208,6 +209,24 @@ under API-Football's terms and is never committed.
 `make research` caches the season CSVs under `data/` and rewrites `reports/RESULTS.md`,
 `reports/summary.json` and `reports/figures/` from scratch.
 
+### SQL analytics
+
+`make analytics` projects the cached study (`data/study.pkl`, built first if missing) and the
+report's two bet sets into six normalised DuckDB tables (`leagues`, `matches`,
+`odds_snapshots`, `pre_match_ratings`, `model_predictions`, `backtest_bets`) and runs the
+queries in [`sql/`](sql/README.md): point-in-time 5- and 10-match team form, model-vs-market
+spreads and closing-line value, and a strategy scorecard by league, season and Kelly stake
+bucket. It then recomputes each result with the study's own pandas code and exits non-zero on
+any disagreement. Add `--db data/analytics.duckdb` to keep the database for ad-hoc SQL, or
+`--out reports/analytics` to write each query's result as CSV:
+
+```bash
+uv run python -m soccer_quant.analytics --db data/analytics.duckdb --out reports/analytics
+```
+
+The layer only reads the study; the models, `research.betting` and the staking policy are
+unchanged.
+
 ## Repository layout
 
 ```
@@ -218,6 +237,7 @@ src/soccer_quant/
 ├── risk/          staking policies, Monte Carlo bankroll simulation, risk metrics, risk gate
 ├── backtest/      signal-time backtest engine
 ├── research/      the walk-forward study, team-news line-move model, and report
+├── analytics/     DuckDB loader and validator for the SQL in sql/
 ├── pipelines/     live pricing and the event-driven paper-trading loop
 ├── streaming/     event bus, live odds book, replay clock
 ├── terminal/      Textual dashboard
