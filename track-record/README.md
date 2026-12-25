@@ -13,3 +13,4 @@ closing price in **[SCORECARD.md](SCORECARD.md)**.
 | 2026-12-09 | [board](2026-12-09/board.md) | 0 |
 | 2026-12-12 | [board](2026-12-12/board.md) | 0 |
 | 2026-12-18 | [board](2026-12-18/board.md) | 0 |
+| 2026-12-25 | [board](2026-12-25/board.md) | 0 |
